@@ -26,6 +26,8 @@ pub struct Settings {
     pub upload_covers: bool,
     /// The region whose covers emulator games are shown with.
     pub cover_region: String,
+    /// The region whose names they're shown with.
+    pub title_region: String,
     pub auto_start: bool,
 }
 
@@ -44,6 +46,7 @@ impl Default for Settings {
             logo_url: String::new(),
             upload_covers: false,
             cover_region: "own".into(),
+            title_region: "own".into(),
             auto_start: false,
         }
     }
@@ -103,6 +106,7 @@ impl Settings {
             setup: self.setup.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
             upload_covers: self.upload_covers,
             cover_region: self.cover_region.clone(),
+            title_region: self.title_region.clone(),
         }
     }
 }
@@ -128,6 +132,7 @@ fn from_values(v: &HashMap<String, String>) -> Option<Settings> {
         logo_url: text("logo_url", ""),
         upload_covers: false,
         cover_region: d.cover_region,
+        title_region: d.title_region,
         auto_start: flag("auto_start", false),
     })
 }

@@ -12,6 +12,7 @@
   - For all games: **Cover region** in the settings (or `--cover-region japan`).
   - For one game: **Cover region** under the card while it's open (or `--game-region BLUS30057=japan`). This wins over the setting for all games.
   - A game with no cover in that region keeps its own.
+- **Names from another region.** **Title region**, next to it, does the same for the game's name: show a Japanese copy with its English name, or the other way round. For all games or just one (`--title-region usa`, `--game-title SLPS-25050=usa`). The game is found by its ID, so it doesn't matter which language the console reports.
 
 Until now PS5SX3 showed as an app (*PS5SX3 / Browsing on PlayStation 5*) whatever you were playing.
 

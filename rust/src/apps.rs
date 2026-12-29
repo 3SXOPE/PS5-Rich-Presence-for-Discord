@@ -33,6 +33,9 @@ pub struct AppSettings {
     /// is shown (regions::CHOICES). Unset: the choice for all emulator games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    /// The same for the name it's shown with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Default)]
@@ -95,6 +98,10 @@ impl Apps {
         self.get(id).and_then(|s| s.region.as_deref())
     }
 
+    pub fn title(&self, id: &str) -> Option<&str> {
+        self.get(id).and_then(|s| s.title.as_deref())
+    }
+
     pub fn save(&self) -> Result<(), String> {
         let path = self.path.as_ref().ok_or("no folder for settings")?;
         if let Some(dir) = path.parent() {
@@ -127,7 +134,7 @@ impl Apps {
                 }
                 entry.kind = (value != "auto").then(|| value.to_string());
             }
-            "region" => {
+            "region" | "title" => {
                 if value != "auto" && !crate::regions::CHOICES.iter().any(|(name, _)| *name == value) {
                     return Err(format!("unknown region '{value}': use usa, europe, japan, asia, own or auto"));
                 }
@@ -136,7 +143,8 @@ impl Apps {
                         "'{title_id}' isn't an emulator game's ID (like SLUS-20312, BLUS30057 or 0100F2C0115B6000)"
                     ));
                 }
-                entry.region = (value != "auto").then(|| value.to_string());
+                let value = (value != "auto").then(|| value.to_string());
+                if what == "region" { entry.region = value } else { entry.title = value }
             }
             _ => unreachable!(),
         }

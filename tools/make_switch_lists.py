@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Makes lists/switch-icons.txt: the eShop icon of each Switch game by region,
-for the games whose icon isn't the same everywhere.
+"""Makes lists/switch-icons.txt and lists/switch-names.txt: each Switch game's
+eShop icon and name by region, for the games where they aren't the same everywhere.
 
-  python3 tools/make_switch_icons.py            download titledb and write the list
-  python3 tools/make_switch_icons.py <folder>   use <folder>/US.en.json etc. instead
+  python3 tools/make_switch_lists.py            download titledb and write the lists
+  python3 tools/make_switch_lists.py <folder>   use <folder>/US.en.json etc. instead
 
 From https://github.com/blawar/titledb, whose files are about 95 MB a country;
-the app only downloads this list. One game a line, tab-separated:
+the app only downloads these lists. One game a line, tab-separated:
 
-  program ID, English name, Japanese name, then the icon for USA, Europe, Japan, Asia
+  switch-icons.txt   program ID, English name, Japanese name, then the icon for USA, Europe, Japan, Asia
+  switch-names.txt   program ID, then the name in USA, Europe, Japan, Asia (Hong Kong's, else Korea's)
 
 An icon is the file name on Nintendo's server (https://img-eshop.cdn.nintendo.net/i/<icon>);
 empty: the game isn't listed there.
@@ -46,6 +47,21 @@ def games(name, folder):
     return {pid: b[1:] for pid, b in best.items()}
 
 
+def plain(name):
+    """What's left of a name when signs, spaces and case don't count."""
+    name = re.sub("[™®©]", "", name)
+    return "".join(c for c in unicodedata.normalize("NFKD", name).lower() if c.isalnum())
+
+
+def write(name, what, lines):
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lists", name)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"# Switch games' {what} by region, from github.com/blawar/titledb: made by tools/make_switch_lists.py\n")
+        f.write("\n".join(lines) + "\n")
+    print(name, len(lines), "games", file=sys.stderr)
+
+
 def main():
     folder = sys.argv[1] if len(sys.argv) > 1 else None
     regions = []
@@ -55,19 +71,15 @@ def main():
             for pid, g in games(f, folder).items():
                 merged.setdefault(pid, g)
         regions.append(merged)
-    lines = []
+    icon_lines, name_lines = [], []
     for pid in sorted(set().union(*regions)):
-        icons = [r.get(pid, ("", ""))[1] for r in regions]
-        if len({i for i in icons if i}) < 2:
-            continue  # the same everywhere
-        english = regions[0].get(pid, regions[1].get(pid, ("", "")))[0]
-        lines.append("\t".join([pid, english, regions[2].get(pid, ("", ""))[0], *icons]))
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lists", "switch-icons.txt")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Switch games' eShop icons by region, from github.com/blawar/titledb: made by tools/make_switch_icons.py\n")
-        f.write("\n".join(lines) + "\n")
-    print(len(lines), "games", file=sys.stderr)
+        names, icons = zip(*(r.get(pid, ("", "")) for r in regions))
+        if len({i for i in icons if i}) > 1:
+            icon_lines.append("\t".join([pid, names[0] or names[1], names[2], *icons]))
+        if len({plain(n) for n in names if n}) > 1:
+            name_lines.append("\t".join([pid, *names]))
+    write("switch-icons.txt", "eShop icons", icon_lines)
+    write("switch-names.txt", "names", name_lines)
 
 
 main()

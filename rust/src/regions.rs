@@ -1,4 +1,4 @@
-//! Which region's box art an emulator's game is shown with.
+//! Which region's box art and name an emulator's game is shown with.
 //!
 //! Each region's release of a PS2, PS3 or PSP game has its own ID (Army of Two
 //! is BLUS30057 in the US, BLES00168 in Europe, BLJM60069 in Japan), and covers
@@ -8,12 +8,15 @@
 //! keeps its own cover.
 //!
 //! A Switch game has the same program ID everywhere, but its eShop icon can
-//! differ; lists/switch-icons.txt in the project has those by region.
+//! differ; lists/switch-icons.txt in the project has those by region,
+//! and lists/switch-names.txt the names.
 
 use crate::emus::{find_line, ListFile};
+use regex::Regex;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -102,10 +105,62 @@ fn same_name(name: &str) -> String {
     name.replace(" biohazard ", " resident evil ").replace(" rockman ", " mega man ").replace(" megaman ", " mega man ").trim().to_string()
 }
 
+/// Whether two names differ in more than signs, case and spaces.
+pub fn differ(a: &str, b: &str) -> bool {
+    let words = |n: &str| same_name(n).replace(' ', "");
+    // "Biohazard 5" and "Resident Evil 5" are the same game, not the same name.
+    let series = |n: &str| ["biohazard", "rockman"].iter().any(|w| n.to_lowercase().contains(w));
+    words(a) != words(b) || series(a) != series(b)
+}
+
+/// Written in Latin letters: readable as an English name.
+pub fn is_latin(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|c| c.is_alphabetic() && c > '\u{24f}' && !('\u{2160}'..='\u{217f}').contains(&c))
+}
+
+/// Has Japanese letters or characters.
+pub fn is_japanese(name: &str) -> bool {
+    name.chars().any(|c| matches!(c, '\u{3041}'..='\u{30fa}' | '\u{4e00}'..='\u{9fff}' | '\u{ff66}'..='\u{ff9d}'))
+}
+
 /// Not the game's own box: tried last.
 fn is_extra(name: &str) -> bool {
     let n = name.to_lowercase();
     ["[demo", "(demo", "trial", "[beta", "(beta", "taikenban"].iter().any(|w| n.contains(w))
+}
+
+/// The names listed for an ID: the game's own, then (PS2) the English one.
+fn names_of_id(list: &Path, id: &str) -> Vec<String> {
+    find_line(list, |line| {
+        let rest = line.trim_end().strip_prefix(id)?.strip_prefix(' ')?;
+        Some(rest.split('\t').map(|n| crate::ps5sx2::clean_title(n).trim().to_string()).filter(|n| !n.is_empty()).collect())
+    })
+    .unwrap_or_default()
+}
+
+static BIOHAZARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbiohazard\b").unwrap());
+static ROCKMAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\brockman\b").unwrap());
+
+/// A game only sold in Japan, with its series' name elsewhere: "Biohazard 5
+/// Alternative Edition" -> "Resident Evil 5 Alternative Edition".
+fn western_series(name: &str) -> String {
+    ROCKMAN.replace(&BIOHAZARD.replace(name, "Resident Evil"), "Mega Man").into_owned()
+}
+
+/// The game's name in a region, from a list of names by ID: that of its release
+/// there, else (USA, Europe) its English name.
+pub fn listed_title(list: &Path, id: &str, wanted: Region) -> Option<String> {
+    let own = names_of_id(list, id);
+    if of_id(id) == Some(wanted) {
+        if let Some(name) = own.first() {
+            return Some(name.clone());
+        }
+    }
+    let there = siblings(list, id, wanted);
+    there
+        .first()
+        .and_then(|other| names_of_id(list, other).into_iter().next())
+        .or_else(|| own.into_iter().find(|n| matches!(wanted, Region::Usa | Region::Europe) && is_latin(n)).map(|n| western_series(&n)))
 }
 
 /// The same game's IDs in another region, best first: the same kind of release
@@ -182,35 +237,44 @@ fn ps2_names(yaml: &str) -> String {
 
 // --- Switch icons --------------------------------------------------------------------
 
-/// Made by tools/make_switch_icons.py from github.com/blawar/titledb.
+/// Made by tools/make_switch_lists.py from github.com/blawar/titledb.
 const SWITCH_ICONS: &str = "https://raw.githubusercontent.com/3SXOPE/PS5-Rich-Presence-for-Discord/main/lists/switch-icons.txt";
-/// In the list's first line.
+const SWITCH_NAMES: &str = "https://raw.githubusercontent.com/3SXOPE/PS5-Rich-Presence-for-Discord/main/lists/switch-names.txt";
+/// In the lists' first line.
 const NINTENDO_MARK: &str = "blawar/titledb";
 const NINTENDO_CDN: &str = "https://img-eshop.cdn.nintendo.net/i/";
 
-/// A Switch game whose icon isn't the same in every region.
-#[derive(Debug, Clone, PartialEq)]
+/// A Switch game whose icon or name isn't the same in every region: each for
+/// USA, Europe, Japan, Asia, and empty where the game isn't sold or it's the
+/// same everywhere.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SwitchGame {
     pub program_id: String,
-    /// USA, Europe, Japan, Asia; empty where the game isn't sold.
     icons: [String; 4],
+    names: [String; 4],
 }
 
 impl SwitchGame {
-    fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
-        let [id, _, _, icons @ ..] = f.as_slice() else { return None };
-        let icons: [&str; 4] = icons.try_into().ok()?;
-        // They become part of an address.
-        let fine = |i: &&str| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
-        (is_program_id(id) && icons.iter().all(fine))
-            .then(|| SwitchGame { program_id: id.to_string(), icons: icons.map(String::from) })
-    }
-
     pub fn icon(&self, region: Region) -> Option<String> {
         let icon = &self.icons[region as usize];
         (!icon.is_empty()).then(|| format!("{NINTENDO_CDN}{icon}"))
     }
+
+    pub fn name(&self, region: Region) -> Option<String> {
+        let at = |r: Region| Some(self.names[r as usize].clone()).filter(|n| !n.is_empty());
+        match region {
+            Region::Usa => at(Region::Usa).or_else(|| at(Region::Europe)),
+            Region::Europe => at(Region::Europe).or_else(|| at(Region::Usa)),
+            other => at(other),
+        }
+    }
+}
+
+/// The last four fields of a line, one for each region.
+fn by_region(line: &str) -> Option<[String; 4]> {
+    let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
+    let last: [&str; 4] = f.get(f.len().checked_sub(4)?..)?.try_into().ok()?;
+    Some(last.map(String::from))
 }
 
 /// "0100F2C0115B6000"
@@ -224,31 +288,41 @@ fn base_program_id(id: &str) -> Option<String> {
     is_program_id(&id).then(|| format!("{}000", &id[..13]))
 }
 
-fn switch_game(list: &Path, program_id: Option<&str>, name: &str) -> Option<SwitchGame> {
-    if let Some(id) = program_id.and_then(base_program_id) {
-        return find_line(list, |l| l.starts_with(&id).then(|| SwitchGame::parse(l)).flatten());
-    }
-    let name = same_name(name);
-    if name.is_empty() {
+fn switch_game(icon_list: &Path, name_list: &Path, program_id: Option<&str>, name: &str) -> Option<SwitchGame> {
+    let id = program_id.and_then(base_program_id).or_else(|| {
+        let name = same_name(name);
+        let find = |list: &Path| {
+            find_line(list, |l| {
+                let mut f = l.trim_end().split('\t');
+                let id = f.next().filter(|id| is_program_id(id))?;
+                f.any(|n| same_name(n) == name).then(|| id.to_string())
+            })
+        };
+        if name.is_empty() { None } else { find(name_list).or_else(|| find(icon_list)) }
+    })?;
+    let line = |list: &Path| find_line(list, |l| l.starts_with(&id).then(|| by_region(l)).flatten());
+    // Icons become part of an address.
+    let fine = |i: &String| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    let icons = line(icon_list).filter(|icons| icons.iter().all(fine));
+    let names = line(name_list);
+    if icons.is_none() && names.is_none() {
         return None;
     }
-    find_line(list, |l| {
-        let mut f = l.split('\t').skip(1);
-        let hit = f.next().is_some_and(|n| same_name(n) == name) || f.next().is_some_and(|n| same_name(n) == name);
-        hit.then(|| SwitchGame::parse(l)).flatten()
-    })
+    Some(SwitchGame { program_id: id, icons: icons.unwrap_or_default(), names: names.unwrap_or_default() })
 }
 
 pub struct RegionLists {
     ps2: ListFile,
-    switch: ListFile,
+    switch_icons: ListFile,
+    switch_names: ListFile,
 }
 
 impl RegionLists {
     pub fn new() -> Self {
         RegionLists {
             ps2: ListFile::converted(PS2_INDEX, "ps2-names.txt", "the list of PS2 names", |t| t.contains("SLUS-20312:"), ps2_names),
-            switch: ListFile::new(SWITCH_ICONS, "switch-icons.txt", "the list of Switch icons by region", |t| t.contains(NINTENDO_MARK)),
+            switch_icons: ListFile::new(SWITCH_ICONS, "switch-icons.txt", "the list of Switch icons by region", |t| t.contains(NINTENDO_MARK)),
+            switch_names: ListFile::new(SWITCH_NAMES, "switch-names.txt", "the list of Switch names by region", |t| t.contains(NINTENDO_MARK)),
         }
     }
 
@@ -259,11 +333,16 @@ impl RegionLists {
         Some(siblings(&list, id, wanted).into_iter().map(|i| format!("{}-{}", &i[..4], &i[4..])).collect())
     }
 
-    /// A Switch game by its program ID, else its name, if its icon differs by
-    /// region. Err: the list couldn't be had (offline).
+    /// The list of PS2 names by ID. None when it couldn't be had (offline).
+    pub fn ps2_list(&mut self) -> Option<PathBuf> {
+        self.ps2.path()
+    }
+
+    /// A Switch game by its program ID, else its name, if its icon or name
+    /// differs by region. Err: the lists couldn't be had (offline).
     pub fn switch(&mut self, program_id: Option<&str>, name: &str) -> Result<Option<SwitchGame>, ()> {
-        let list = self.switch.path().ok_or(())?;
-        Ok(switch_game(&list, program_id, name))
+        let (icons, names) = (self.switch_icons.path().ok_or(())?, self.switch_names.path().ok_or(())?);
+        Ok(switch_game(&icons, &names, program_id, name))
     }
 
     /// The same PS3 or PSP game's IDs in another region, from the title list.
@@ -316,18 +395,45 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_switch_games_icons() {
+    fn finds_a_switch_games_icons_and_names() {
         let dir = std::env::temp_dir().join(format!("presence5-switch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let list = dir.join("list.txt");
-        std::fs::write(&list, "# from github.com/blawar/titledb\n0100A3D008C5C000\tPokémon™ Scarlet\tポケットモンスター スカーレット\tus.jpg\tus.jpg\tjp.jpg\t\n0100000000010000\tBad\t\t../x\t\t\t\n").unwrap();
-        let g = switch_game(&list, Some("0100A3D008C5C800"), "whatever").unwrap();
+        let (icons, names) = (dir.join("icons.txt"), dir.join("names.txt"));
+        std::fs::write(&icons, "# from github.com/blawar/titledb\n0100A3D008C5C000\tPokémon™ Scarlet\tポケットモンスター スカーレット\tus.jpg\tus.jpg\tjp.jpg\t\n0100000000020000\tBad\t\t../x\t\t\t\n").unwrap();
+        std::fs::write(&names, "# from github.com/blawar/titledb\n0100000000010000\tSuper Mario Odyssey™\t\tスーパーマリオ オデッセイ\t\n0100A3D008C5C000\tPokémon™ Scarlet\tPokémon Scarlet\tポケットモンスター スカーレット\t寶可夢 朱\n").unwrap();
+        let find = |id: Option<&str>, name: &str| switch_game(&icons, &names, id, name);
+        let g = find(Some("0100A3D008C5C800"), "whatever").unwrap();
         assert_eq!(g.icon(Region::Japan).as_deref(), Some("https://img-eshop.cdn.nintendo.net/i/jp.jpg"));
         assert_eq!(g.icon(Region::Asia), None);
-        assert_eq!(switch_game(&list, None, "Pokemon Scarlet"), Some(g.clone()));
-        assert_eq!(switch_game(&list, None, "ポケットモンスター スカーレット"), Some(g));
-        assert_eq!(switch_game(&list, None, "Pokemon Violet"), None);
-        assert_eq!(switch_game(&list, Some("0100000000010000"), ""), None);
+        assert_eq!(g.name(Region::Asia).as_deref(), Some("寶可夢 朱"));
+        assert_eq!(find(None, "Pokemon Scarlet"), Some(g.clone()));
+        assert_eq!(find(None, "ポケットモンスター スカーレット"), Some(g));
+        assert_eq!(find(None, "Pokemon Violet"), None);
+        assert_eq!(find(Some("0100000000020000"), ""), None);
+        // The same icon everywhere, but not the same name.
+        let g = find(None, "スーパーマリオ オデッセイ").unwrap();
+        assert_eq!(g.name(Region::Europe).as_deref(), Some("Super Mario Odyssey™"));
+        assert_eq!(g.icon(Region::Japan), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn finds_the_name_in_another_region() {
+        let dir = std::env::temp_dir().join(format!("presence5-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("list.txt");
+        std::fs::write(&list, "SLPS25050 ファイナルファンタジーⅩ\tFinal Fantasy X\nSLUS20312 Final Fantasy X\nSLPM66213 バイオハザード4\tBioHazard 4\nSLUS21134 Resident Evil 4\nSLPM00001 ラムネ\tRamune\n").unwrap();
+        let t = |id: &str, r| listed_title(&list, id, r);
+        assert_eq!(t("SLUS20312", Region::Japan).as_deref(), Some("ファイナルファンタジーⅩ"));
+        assert_eq!(t("SLPS25050", Region::Usa).as_deref(), Some("Final Fantasy X"));
+        assert_eq!(t("SLPM66213", Region::Usa).as_deref(), Some("Resident Evil 4"));
+        assert_eq!(t("SLUS21134", Region::Japan).as_deref(), Some("バイオハザード4"));
+        assert_eq!(western_series("BioHazard 5 Alternative Edition"), "Resident Evil 5 Alternative Edition");
+        // Only sold in Japan: its English name.
+        assert_eq!(t("SLPM00001", Region::Europe).as_deref(), Some("Ramune"));
+        assert_eq!(t("SLUS20312", Region::Asia), None);
+        assert!(!differ("Army of TWO™", "Army of Two") && differ("Biohazard 5", "Resident Evil 5"));
+        assert!(is_latin("Final Fantasy Ⅹ") && is_latin("Pokémon") && !is_latin("ラムネ") && is_japanese("ラムネ") && !is_japanese("Ramune"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -848,6 +848,38 @@ static SCREEN: LazyLock<Regex> =
 static BRACKET_TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"\s*\([^)]*\)$"));
 static GAME_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bgame\b"));
 
+/// The name an English-named game has on another language's Wikipedia ("ja").
+/// Err: couldn't ask (offline).
+pub fn wikipedia_game_name(name: &str, language: &str) -> Result<Option<String>, Fail> {
+    let q = http::urlencode(&[
+        ("action", "query"),
+        ("format", "json"),
+        ("formatversion", "2"),
+        ("generator", "search"),
+        ("gsrsearch", &format!("{name} video game")),
+        ("gsrlimit", "10"),
+        ("prop", "langlinks|description"),
+        ("lllang", language),
+        ("lllimit", "max"),
+    ]);
+    http::get_json(&format!("{WIKI_API}?{q}"), &[("User-Agent", http::USER_AGENT)], 8.0).map(|data| linked_name(&data, name))
+}
+
+fn linked_name(data: &Value, name: &str) -> Option<String> {
+    let mut pages: Vec<(&Value, String)> = data
+        .get("query")
+        .map(|q| http::arr(q, "pages"))
+        .unwrap_or(&[])
+        .iter()
+        .filter(|p| GAME_WORD.is_match(&page_text(p)))
+        .map(|p| (p, wiki_bare(str_of(p, "title").unwrap_or(""))))
+        .collect();
+    pages.sort_by_key(|p| p.0.get("index").and_then(Value::as_i64).unwrap_or(99));
+    let (page, _) = best_match(&pages, |p| vec![Some(p.1.as_str())], name, 3)?;
+    let there = http::arr(page, "langlinks").first().and_then(|l| str_of(l, "title"))?;
+    Some(wiki_bare(there)).filter(|n| !n.is_empty())
+}
+
 fn wiki_search(search: &str) -> Vec<Value> {
     let q = http::urlencode(&[
         ("action", "query"),
@@ -1039,6 +1071,24 @@ pub fn find_poster(title: &DiscTitle, tmdb_key: Option<&str>, mut report: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_games_name_in_japanese() {
+        let page = |i: i64, title: &str, about: &str, ja: Option<&str>| {
+            let links: Vec<Value> = ja.iter().map(|t| serde_json::json!({"lang": "ja", "title": t})).collect();
+            serde_json::json!({"index": i, "title": title, "description": about, "langlinks": links})
+        };
+        let data = serde_json::json!({"query": {"pages": [
+            page(2, "Killzone (series)", "Video game series", Some("KILLZONE")),
+            page(1, "Resident Evil 5", "2009 video game", Some("バイオハザード5 (ゲーム)")),
+            page(3, "Resident Evil", "Media franchise", Some("バイオハザード")),
+            page(4, "Folklore (video game)", "2007 video game", None),
+        ]}});
+        assert_eq!(linked_name(&data, "Resident Evil 5").as_deref(), Some("バイオハザード5"));
+        assert_eq!(linked_name(&data, "Folklore"), None);
+        assert_eq!(linked_name(&data, "Heavenly Sword"), None);
+        assert_eq!(linked_name(&Value::Null, "Resident Evil 5"), None);
+    }
 
     fn t(raw: &str, label: bool) -> (String, Option<i64>, Option<i64>, Option<i64>) {
         let d = parse_disc_title(raw, label);

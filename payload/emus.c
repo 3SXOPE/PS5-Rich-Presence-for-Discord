@@ -116,8 +116,10 @@ static void put(char* out, size_t out_size, size_t* at, const char* key, const c
 
 #define SX3_TITLE "/data/homebrew/PPSA99303"
 
-// A game's PARAM.SFO "TITLE": the name the PS3 shows. False if there is none.
-static bool sfo_title(const char* path, char* out, size_t out_size) {
+// One text of a game's PARAM.SFO, such as "TITLE": the name the PS3 shows.
+// False if there is none.
+static bool sfo_text(const char* path, const char* name, char* out, size_t out_size) {
+    size_t name_size = strlen(name) + 1;
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
         return false;
@@ -136,7 +138,7 @@ static bool sfo_title(const char* path, char* out, size_t out_size) {
         size_t key = keys + LE16(e);
         size_t len = LE32(e + 4);
         size_t at = data + LE32(e + 12);
-        if (key + 6 > n || strncmp((const char*)sfo + key, "TITLE", 6) != 0 || at + len > n || len == 0) {
+        if (key + name_size > n || memcmp(sfo + key, name, name_size) != 0 || at + len > n || len == 0) {
             continue;
         }
         size_t o = 0;
@@ -203,7 +205,7 @@ static struct {
     char booting[512];  // the last "booting the game <path>"
     char path[512];     // what the running game was booted from
     char serial[16];
-    char name[256];
+    char name[256], name_ja[256], name_en[256];
     long uptime;
 } sx3;
 
@@ -223,9 +225,20 @@ static bool sx3_real_path(const char* path, char* out, size_t out_size) {
 
 // The game's name from its PARAM.SFO: next to what was booted, or in the
 // installed copy (a PSN game, or a disc game's update) under dev_hdd0.
+// The names in a PARAM.SFO: TITLE, and those for a console set to Japanese
+// (TITLE_00) and English (TITLE_01), which games sold in several regions have.
+static bool sx3_names(const char* path) {
+    if (!sfo_text(path, "TITLE", sx3.name, sizeof(sx3.name))) {
+        return false;
+    }
+    sfo_text(path, "TITLE_00", sx3.name_ja, sizeof(sx3.name_ja));
+    sfo_text(path, "TITLE_01", sx3.name_en, sizeof(sx3.name_en));
+    return true;
+}
+
 static void sx3_find_name(void) {
     char p[600], base[600];
-    sx3.name[0] = '\0';
+    sx3.name[0] = sx3.name_ja[0] = sx3.name_en[0] = '\0';
     if (sx3.path[0] != '\0' && sx3_real_path(sx3.path, base, sizeof(base))) {
         size_t len = strlen(base);
         while (len > 1 && base[len - 1] == '/') {
@@ -233,21 +246,21 @@ static void sx3_find_name(void) {
         }
         if (ends_with_nocase(base, "/USRDIR/EBOOT.BIN")) {
             base[len - strlen("/USRDIR/EBOOT.BIN")] = '\0';
-            if (fmt(p, sizeof(p), "%s/PARAM.SFO", base) && sfo_title(p, sx3.name, sizeof(sx3.name))) {
+            if (fmt(p, sizeof(p), "%s/PARAM.SFO", base) && sx3_names(p)) {
                 return;
             }
         } else {
-            if (fmt(p, sizeof(p), "%s/PS3_GAME/PARAM.SFO", base) && sfo_title(p, sx3.name, sizeof(sx3.name))) {
+            if (fmt(p, sizeof(p), "%s/PS3_GAME/PARAM.SFO", base) && sx3_names(p)) {
                 return;
             }
-            if (fmt(p, sizeof(p), "%s/PARAM.SFO", base) && sfo_title(p, sx3.name, sizeof(sx3.name))) {
+            if (fmt(p, sizeof(p), "%s/PARAM.SFO", base) && sx3_names(p)) {
                 return;
             }
         }
     }
     if (sx3.serial[0] != '\0') {
         if (fmt(p, sizeof(p), "%s/dev_hdd0/game/%s/PARAM.SFO", sx3.root, sx3.serial)) {
-            sfo_title(p, sx3.name, sizeof(sx3.name));
+            sx3_names(p);
         }
     }
 }
@@ -332,6 +345,8 @@ void sx3_info(char* out, size_t out_size) {
     if (have_log && sx3.in_game) {
         put(out, out_size, &at, "SERIAL", sx3.serial);
         put(out, out_size, &at, "NAME", sx3.name);
+        put(out, out_size, &at, "NAMEJA", sx3.name_ja);
+        put(out, out_size, &at, "NAMEEN", sx3.name_en);
         put(out, out_size, &at, "PATH", sx3.path);
         if (sx3.uptime >= 0) {
             char n[24];

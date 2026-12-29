@@ -9,6 +9,7 @@
 //   STATE game | menu | unknown
 //   SERIAL <PS3 title ID>      e.g. BLUS30443
 //   NAME <the game's name>     from its PARAM.SFO, when it can be read
+//   NAMEJA, NAMEEN <...>       its Japanese and English names, when PARAM.SFO has them
 //   PATH <what was booted>     the disc image or folder, for a name without PARAM.SFO
 //   UPTIME <seconds>           PS5SX3's run time when the game booted
 //

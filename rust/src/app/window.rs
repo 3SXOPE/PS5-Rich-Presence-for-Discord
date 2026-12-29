@@ -30,7 +30,7 @@ pub fn run() {
             .with_title(format!("{} {}", presence5::APP_NAME, presence5::VERSION))
             .with_app_id("presence5")
             .with_icon(egui::IconData { rgba, width, height })
-            .with_inner_size([440.0, 800.0])
+            .with_inner_size([440.0, 835.0])
             .with_min_inner_size([400.0, 520.0]),
         ..Default::default()
     };
@@ -252,23 +252,35 @@ impl Window {
             ui.add_enabled_ui(!running, |ui| field(ui, &mut self.others, "Others, comma-separated (e.g. BD-JB)", false));
             ui.end_row();
 
-            ui.add_enabled_ui(!running, |ui| ui.label("Cover region"));
-            ui.add_enabled_ui(!running, |ui| {
-                egui::ComboBox::from_id_salt("cover_region")
-                    .selected_text(region_label(&self.settings.cover_region))
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for (name, label) in CHOICES {
-                            ui.selectable_value(&mut self.settings.cover_region, name.to_string(), label);
-                        }
-                    })
-            })
-            .response
-            .on_hover_text(
-                "For PS2, PS3, PSP and Switch games in emulators: whose box art to show. A game with no cover in that \
-                 region keeps its own. One game can have its own choice, under the card while it's open.",
-            );
-            ui.end_row();
+            for (label, setting, hint) in [
+                (
+                    "Cover region",
+                    &mut self.settings.cover_region,
+                    "For PS2, PS3, PSP and Switch games in emulators: whose box art to show. A game with no cover in that \
+                     region keeps its own. One game can have its own choice, under the card while it's open.",
+                ),
+                (
+                    "Title region",
+                    &mut self.settings.title_region,
+                    "For the same games: whose name to show, e.g. a Japanese copy with its English name. A game with no \
+                     known name there keeps its own. One game can have its own choice, under the card while it's open.",
+                ),
+            ] {
+                ui.add_enabled_ui(!running, |ui| ui.label(label));
+                ui.add_enabled_ui(!running, |ui| {
+                    egui::ComboBox::from_id_salt(label).selected_text(region_label(setting)).width(ui.available_width()).show_ui(
+                        ui,
+                        |ui| {
+                            for (name, label) in CHOICES {
+                                ui.selectable_value(setting, name.to_string(), label);
+                            }
+                        },
+                    )
+                })
+                .response
+                .on_hover_text(hint);
+                ui.end_row();
+            }
 
             ui.add_enabled_ui(!running, |ui| ui.label("App icons"));
             ui.add_enabled_ui(!running, |ui| ui.checkbox(&mut self.settings.upload_covers, "Upload an app's own icon when no cover is online"))
@@ -419,7 +431,7 @@ impl Window {
     }
 
     /// Your own cover and kind for the app that's open.
-    /// Which region's cover the emulator game that's open is shown with.
+    /// Which region's cover and name the emulator game that's open is shown with.
     fn this_game(&mut self, ui: &mut egui::Ui, id: &str, app: &AppSettings) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -427,19 +439,27 @@ impl Window {
             ui.label(RichText::new(id).color(GREY)).on_hover_text("The game's own ID");
         });
         egui::Grid::new("this_game").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-            ui.label("Cover region").on_hover_text("If the game has no cover in that region, its own is shown.");
-            let region = app.region.clone().unwrap_or_else(|| "auto".into());
-            let mut choice = region.clone();
-            egui::ComboBox::from_id_salt("game_region").selected_text(region_label(&region)).width(ui.available_width()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut choice, "auto".to_string(), region_label("auto"));
-                for (name, label) in CHOICES {
-                    ui.selectable_value(&mut choice, name.to_string(), label);
+            for (label, what, saved, hint) in [
+                ("Cover region", "region", &app.region, "If the game has no cover in that region, its own is shown."),
+                ("Title region", "title", &app.title, "If the game's name there isn't known, its own is shown."),
+            ] {
+                ui.label(label).on_hover_text(hint);
+                let saved = saved.clone().unwrap_or_else(|| "auto".into());
+                let mut choice = saved.clone();
+                egui::ComboBox::from_id_salt(("game", what)).selected_text(region_label(&saved)).width(ui.available_width()).show_ui(
+                    ui,
+                    |ui| {
+                        ui.selectable_value(&mut choice, "auto".to_string(), region_label("auto"));
+                        for (name, label) in CHOICES {
+                            ui.selectable_value(&mut choice, name.to_string(), label);
+                        }
+                    },
+                );
+                if choice != saved {
+                    self.set_app(id, what, &choice);
                 }
-            });
-            if choice != region {
-                self.set_app(id, "region", &choice);
+                ui.end_row();
             }
-            ui.end_row();
         });
     }
 
@@ -528,6 +548,7 @@ impl Window {
             match what {
                 "cover" => app.cover = v,
                 "region" => app.region = v,
+                "title" => app.title = v,
                 _ => app.kind = v,
             }
         }

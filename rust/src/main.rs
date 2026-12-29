@@ -22,6 +22,7 @@ struct Args {
     logo_url: Option<String>,
     upload_covers: bool,
     cover_region: String,
+    title_region: String,
     forget_covers: bool,
     app_changes: Vec<(String, String, String)>,
     show_app_settings: bool,
@@ -33,7 +34,8 @@ fn usage() -> String {
      [--sgdb-key KEY] [--art {logo,icon,cover}] [--tmdb-key KEY] [--no-firmware] [--show LIST]\n                 \
      [--logo-url URL] [--upload-covers] [--forget-covers]\n                 \
      [--app-cover TITLEID=SOURCE] [--app-kind TITLEID=KIND] [--app-settings]\n                 \
-     [--cover-region REGION] [--game-region GAMEID=REGION] [--verbose] [ps5_ip]"
+     [--cover-region REGION] [--game-region GAMEID=REGION]\n                 \
+     [--title-region REGION] [--game-title GAMEID=REGION] [--verbose] [ps5_ip]"
         .to_string()
 }
 
@@ -68,6 +70,8 @@ of a picture. Saved; auto goes back to the usual order. Example: --app-cover PPS
 (default: own, the usual cover for the copy you're playing)\n  \
 --game-region GAMEID=REGION\n                        The same for one game, whatever --cover-region says. Saved; auto follows\n                        \
 --cover-region again. Example: --game-region BLUS30057=japan\n  \
+--title-region REGION\n                        For the same games: show the name they have in that region (same choices; default: own)\n  \
+--game-title GAMEID=REGION\n                        The same for one game. Saved. Example: --game-title SLPS-25050=usa\n  \
 --verbose, -v         Enable verbose logging",
         usage(),
         discord_ipc::default_path(),
@@ -97,6 +101,7 @@ fn parse_args() -> Args {
         logo_url: None,
         upload_covers: false,
         cover_region: "own".into(),
+        title_region: "own".into(),
         forget_covers: false,
         app_changes: Vec::new(),
         show_app_settings: false,
@@ -146,17 +151,18 @@ fn parse_args() -> Args {
             "--logo-url" => args.logo_url = Some(value("--logo-url")),
             "--upload-covers" => args.upload_covers = true,
             "--forget-covers" => args.forget_covers = true,
-            "--cover-region" => {
-                let v = value("--cover-region").to_lowercase();
+            "--cover-region" | "--title-region" => {
+                let v = value(&name).to_lowercase();
                 if !regions::CHOICES.iter().any(|(name, _)| *name == v) {
-                    fail(&format!("argument --cover-region: invalid choice: '{v}' (choose from own, usa, europe, japan, asia)"));
+                    fail(&format!("argument {name}: invalid choice: '{v}' (choose from own, usa, europe, japan, asia)"));
                 }
-                args.cover_region = v;
+                if name == "--cover-region" { args.cover_region = v } else { args.title_region = v }
             }
-            "--app-cover" | "--app-kind" | "--game-region" => {
+            "--app-cover" | "--app-kind" | "--game-region" | "--game-title" => {
                 let what = match name.as_str() {
                     "--app-cover" => "cover",
                     "--app-kind" => "kind",
+                    "--game-title" => "title",
                     _ => "region",
                 };
                 let v = value(&name);
@@ -214,8 +220,9 @@ fn main() {
         } else {
             println!("your app settings ({path}):");
             for (id, s) in &apps.settings {
-                if let Some(region) = &s.region {
-                    println!("  {id}  cover region: {region}");
+                if s.region.is_some() || s.title.is_some() {
+                    let shown = |r: &Option<String>| r.clone().unwrap_or_else(|| "auto".into());
+                    println!("  {id}  cover region: {:<7} title region: {}", shown(&s.region), shown(&s.title));
                     continue;
                 }
                 println!(
@@ -258,6 +265,7 @@ fn main() {
             setup: args.show.split(',').filter(|x| !x.trim().is_empty()).map(String::from).collect(),
             upload_covers: args.upload_covers,
             cover_region: args.cover_region.clone(),
+            title_region: args.title_region.clone(),
         },
     );
     loop {

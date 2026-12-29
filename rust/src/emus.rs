@@ -71,6 +71,9 @@ pub struct EmuGame {
     pub serial: Option<String>,
     /// From the game itself (PARAM.SFO).
     pub name: Option<String>,
+    /// Its Japanese and English names, when PARAM.SFO has them (PS3).
+    pub name_ja: Option<String>,
+    pub name_en: Option<String>,
     /// What was booted (PS3): a disc image or a folder.
     pub path: Option<String>,
     /// The emulator's run time when the game booted (PS3).
@@ -109,6 +112,8 @@ fn parse(data: &str) -> Option<EmuGame> {
             "STATE" => state = Some(value.to_string()),
             "SERIAL" => game.serial = text().map(|s| s.to_uppercase()),
             "NAME" => game.name = text(),
+            "NAMEJA" => game.name_ja = text(),
+            "NAMEEN" => game.name_en = text(),
             "PATH" => game.path = text(),
             "UPTIME" => game.uptime = number(value),
             "AGE" => game.age = number(value),

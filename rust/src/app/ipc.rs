@@ -45,7 +45,7 @@ pub struct Status {
     /// Your saved settings for the app that's open.
     pub app: Option<AppSettings>,
     /// The PS2, PS3 or PSP game that's showing, by its own ID: then `app` is
-    /// about that game, and only its cover's region can be picked.
+    /// about that game, and only the region of its cover and name can be picked.
     pub emulator_game: Option<String>,
     /// The last thing that went wrong with a request.
     pub error: Option<String>,

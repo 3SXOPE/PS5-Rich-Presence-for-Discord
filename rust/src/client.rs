@@ -99,6 +99,8 @@ pub struct Options {
     pub upload_covers: bool,
     /// The region whose covers emulator games are shown with (regions::CHOICES).
     pub cover_region: String,
+    /// The region whose names they're shown with.
+    pub title_region: String,
 }
 
 pub struct PresenceClient {
@@ -147,9 +149,12 @@ pub struct PresenceClient {
     psp_covers: PspCovers,
     game_names: GameNames,
     cover_region: String,
+    title_region: String,
     region_lists: RegionLists,
     /// Covers of other regions: by game ID and region; None: there is none.
     region_covers: HashMap<(String, Region), Option<String>>,
+    /// Names in other regions, the same way.
+    region_titles: HashMap<(String, Region), Option<String>>,
     /// Switch games' icons by region, by the ROM's file name.
     switch_games: HashMap<String, Option<SwitchGame>>,
     /// The emulator game that's showing, by its ID ("BLUS30057", "SLUS20312").
@@ -207,8 +212,10 @@ impl PresenceClient {
             psp_covers: PspCovers::new(),
             game_names: GameNames::new(),
             cover_region: o.cover_region,
+            title_region: o.title_region,
             region_lists: RegionLists::new(),
             region_covers: HashMap::new(),
+            region_titles: HashMap::new(),
             switch_games: HashMap::new(),
             emulator_game: None,
             emus_warned: false,
@@ -974,6 +981,7 @@ impl PresenceClient {
                 .region_cover("PS2", None, emu.serial.as_deref())
                 .or_else(|| self.emu.cover_url(emu.serial.as_deref()))
                 .filter(|u| !self.covers.failed(u));
+            let title = self.region_title(None, emu.serial.as_deref(), title);
             log::info!("PS2 game: {title} ({})", emu.serial.as_deref().unwrap_or("no serial"));
             self.desired = Some(build_ps2_activity(&title, cover.as_deref(), since, &self.console_image));
             self.title = Some(TitleInfo { name: title, image_url: cover.or(Some(ps5sx2::ICON_URL.into())) });
@@ -1066,7 +1074,7 @@ impl PresenceClient {
         self.emulator_game = None;
         let mut game_id = st.program_id.clone();
         if st.in_game {
-            let (mut cover, mut source, name) = self.eden_cover(st);
+            let (mut cover, mut source, mut name) = self.eden_cover(st);
             if let Some(g) = self.switch_game(st) {
                 game_id = Some(g.program_id.clone());
                 self.emulator_game = game_id.clone();
@@ -1074,6 +1082,11 @@ impl PresenceClient {
                 if let Some(url) = regions::parse(choice).and_then(|r| g.icon(r)).filter(|u| !self.covers.failed(u)) {
                     log::info!("Switch cover from {choice}: {}", g.program_id);
                     (cover, source) = (Some(url), "the region you picked".into());
+                }
+                let choice = self.apps.title(&g.program_id).unwrap_or(&self.title_region);
+                if let Some(there) = regions::parse(choice).and_then(|r| g.name(r)).filter(|n| regions::differ(n, &name)) {
+                    log::info!("{name} is {there} in {choice}");
+                    name = there;
                 }
             }
             // The game started when ProsperoEden saved it as the last game.
@@ -1129,6 +1142,7 @@ impl PresenceClient {
                 Some(url) => (Some(url), "the region you picked".to_string()),
                 None => self.log_emulator_cover(emu, g, &name),
             };
+            let name = self.region_title(Some(g), g.serial.as_deref(), name);
             // PS3: the emulator's run time at the boot; PSP: the game's age.
             since = match (g.uptime, g.age) {
                 (Some(up), _) if up <= state.elapsed + 5 => now - state.elapsed + up,
@@ -1278,7 +1292,72 @@ impl PresenceClient {
         found
     }
 
-    /// The emulator game that's showing, if its cover's region can be picked.
+    /// The name to show a PS2, PS3 or PSP game with: `name`, or the one it has in
+    /// the region you picked (for this game, else for all of them), if that's
+    /// known. `g` is None for PS2 games.
+    fn region_title(&mut self, g: Option<&EmuGame>, serial: Option<&str>, name: String) -> String {
+        let id = regions::plain_id(serial.unwrap_or(""));
+        let choice = self.apps.title(&id).unwrap_or(&self.title_region).to_string();
+        let (Some(own), Some(wanted)) = (regions::of_id(&id), regions::parse(&choice)) else { return name };
+        let english = matches!(wanted, Region::Usa | Region::Europe);
+        // The copy you're playing is from there and says so itself.
+        if own == wanted && if english { regions::is_latin(&name) } else { !regions::is_latin(&name) } {
+            return name;
+        }
+        let key = (id.clone(), wanted);
+        let found = match self.region_titles.get(&key) {
+            Some(found) => found.clone(),
+            None => {
+                let (found, sure) = self.find_region_title(g, &id, &name, wanted);
+                if found.is_some() || sure {
+                    self.region_titles.insert(key, found.clone());
+                }
+                match &found {
+                    Some(there) if regions::differ(there, &name) => log::info!("{name} is {there} in {choice}"),
+                    Some(_) => log::debug!("{name} has the same name in {choice}"),
+                    None => log::info!("no name from {choice} for {id}; showing its own"),
+                }
+                found
+            }
+        };
+        found.filter(|there| regions::differ(there, &name)).unwrap_or(name)
+    }
+
+    /// (the name, whether every source could be asked)
+    fn find_region_title(&mut self, g: Option<&EmuGame>, id: &str, name: &str, wanted: Region) -> (Option<String>, bool) {
+        let list = match g {
+            None => self.region_lists.ps2_list(),
+            Some(_) => self.game_names.list(),
+        };
+        let mut sure = list.is_some();
+        let listed = list.as_deref().and_then(|l| regions::listed_title(l, id, wanted));
+        if wanted != Region::Japan {
+            let own = || g.and_then(|g| g.name_en.clone()).filter(|n| wanted != Region::Asia && regions::is_latin(n));
+            return (listed.or_else(own), sure);
+        }
+        // Japan: in Japanese if possible. The PS3 and PSP list has those games'
+        // names in Latin letters only.
+        let in_game = g.and_then(|g| g.name_ja.clone());
+        if let Some(there) = [listed.clone(), in_game].into_iter().flatten().find(|n| regions::is_japanese(n)) {
+            return (Some(there), sure);
+        }
+        let english = Some(name.to_string())
+            .filter(|n| regions::is_latin(n))
+            .or_else(|| list.as_deref().and_then(|l| regions::listed_title(l, id, Region::Usa)));
+        if let Some(english) = english {
+            match media::wikipedia_game_name(&emus::search_name(&english), "ja") {
+                Ok(Some(there)) => return (Some(there), sure),
+                Ok(None) => {}
+                Err(e) => {
+                    log::debug!("couldn't look up {english} on Wikipedia: {e}");
+                    sure = false;
+                }
+            }
+        }
+        (listed, sure)
+    }
+
+    /// The emulator game that's showing, if its region can be picked.
     pub fn emulator_game(&self) -> Option<&str> {
         // The card that's up may be something else by now.
         let shown = self.title_id.as_deref().map(regions::plain_id);
