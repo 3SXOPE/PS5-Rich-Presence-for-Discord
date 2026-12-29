@@ -13,7 +13,7 @@ use crate::homebrew::{catalog_entry, is_homebrew_param};
 use crate::http;
 use crate::media::{self, app_kind, find_poster, system_app, title_of_disc, Poster, DISC_PLAYER};
 use crate::ps5::{self, fetch_disc, fetch_firmware, fetch_param, fetch_state, DiscInfo, GameState};
-use crate::regions::{self, Region, RegionLists};
+use crate::regions::{self, Region, RegionLists, SwitchGame};
 use crate::ps5sx2::{self, is_ps5sx2, EmuState, EmulatorApi};
 use crate::titles::{lookup_ps4_title, store_image_for, title_from_param, TitleInfo};
 use serde_json::Value;
@@ -150,6 +150,8 @@ pub struct PresenceClient {
     region_lists: RegionLists,
     /// Covers of other regions: by game ID and region; None: there is none.
     region_covers: HashMap<(String, Region), Option<String>>,
+    /// Switch games' icons by region, by the ROM's file name.
+    switch_games: HashMap<String, Option<SwitchGame>>,
     /// The emulator game that's showing, by its ID ("BLUS30057", "SLUS20312").
     emulator_game: Option<String>,
     emus_warned: bool,
@@ -207,6 +209,7 @@ impl PresenceClient {
             cover_region: o.cover_region,
             region_lists: RegionLists::new(),
             region_covers: HashMap::new(),
+            switch_games: HashMap::new(),
             emulator_game: None,
             emus_warned: false,
             covers: CoverCache::load(),
@@ -1041,6 +1044,17 @@ impl PresenceClient {
         result
     }
 
+    /// The Switch game's icons by region, if they differ.
+    fn switch_game(&mut self, st: &EdenState) -> Option<SwitchGame> {
+        let file = st.file.clone()?;
+        if let Some(found) = self.switch_games.get(&file) {
+            return found.clone();
+        }
+        let found = self.region_lists.switch(st.program_id.as_deref(), st.title.as_deref().unwrap_or("")).ok()?;
+        self.switch_games.insert(file, found.clone());
+        found
+    }
+
     fn show_eden(&mut self, state: &GameState, st: &EdenState) {
         let now = now();
         let was_eden = match &self.previous {
@@ -1049,12 +1063,25 @@ impl PresenceClient {
             _ => false,
         };
         let since;
+        self.emulator_game = None;
+        let mut game_id = st.program_id.clone();
         if st.in_game {
-            let (cover, source, name) = self.eden_cover(st);
+            let (mut cover, mut source, name) = self.eden_cover(st);
+            if let Some(g) = self.switch_game(st) {
+                game_id = Some(g.program_id.clone());
+                self.emulator_game = game_id.clone();
+                let choice = self.apps.region(&g.program_id).unwrap_or(&self.cover_region);
+                if let Some(url) = regions::parse(choice).and_then(|r| g.icon(r)).filter(|u| !self.covers.failed(u)) {
+                    log::info!("Switch cover from {choice}: {}", g.program_id);
+                    (cover, source) = (Some(url), "the region you picked".into());
+                }
+            }
             // The game started when ProsperoEden saved it as the last game.
             since = match st.age {
                 Some(age) if age <= state.elapsed + 5 => now - age,
-                _ => now - if was_eden { 0 } else { state.elapsed },
+                _ => self
+                    .same_game_start(game_id.as_deref())
+                    .unwrap_or(now - if was_eden { 0 } else { state.elapsed }),
             };
             log::info!("ProsperoEden game: {name} (file {}), artwork from {source}", crate::logger::repr(st.file.as_deref().unwrap_or("")));
             self.desired = Some(build_emulated_activity(
@@ -1079,7 +1106,7 @@ impl PresenceClient {
             ));
             self.title = Some(TitleInfo { name: eden::APP_NAME.into(), image_url: Some(eden::ICON_URL.into()) });
         }
-        self.title_id = Some(st.program_id.clone().unwrap_or_else(|| state.title_id.clone()));
+        self.title_id = Some(game_id.unwrap_or_else(|| state.title_id.clone()));
         self.started_at = Some(since);
         self.in_menu = false;
     }

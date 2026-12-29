@@ -64,8 +64,8 @@ Known: {}; anything else is shown as typed\n  \
 of a picture. Saved; auto goes back to the usual order. Example: --app-cover PPSA99059=console\n  \
 --app-kind TITLEID=KIND\n                        game (Playing), app (Browsing), watch (Watching), listen (Listening) or auto. Saved.\n  \
 --app-settings        Show your saved app settings\n  \
---cover-region REGION\n                        For PS2, PS3 and PSP games in emulators: show the cover of usa, europe, japan or asia\n                        \
-(default: own, the region of the copy you're playing)\n  \
+--cover-region REGION\n                        For PS2, PS3, PSP and Switch games in emulators: show the cover of usa, europe, japan or asia\n                        \
+(default: own, the usual cover for the copy you're playing)\n  \
 --game-region GAMEID=REGION\n                        The same for one game, whatever --cover-region says. Saved; auto follows\n                        \
 --cover-region again. Example: --game-region BLUS30057=japan\n  \
 --verbose, -v         Enable verbose logging",

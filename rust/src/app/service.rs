@@ -254,7 +254,7 @@ fn publish(shared: &Shared, c: &PresenceClient) {
     s.art_warning = c.art_warning.clone();
     s.emulator_game = c.emulator_game().map(String::from);
     let id = s.emulator_game.clone().or_else(|| c.title_id.clone());
-    s.app = id.as_deref().filter(|id| presence5::apps::valid_title_id(id)).map(|id| c.app_settings(id));
+    s.app = id.as_deref().filter(|id| presence5::apps::valid_id(id)).map(|id| c.app_settings(id));
 }
 
 /// Answers the window (and a second copy of presence5 asking to show it).

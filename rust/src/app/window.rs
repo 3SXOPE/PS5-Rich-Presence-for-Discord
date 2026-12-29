@@ -265,7 +265,7 @@ impl Window {
             })
             .response
             .on_hover_text(
-                "For PS2, PS3 and PSP games in emulators: whose box art to show. A game with no cover in that \
+                "For PS2, PS3, PSP and Switch games in emulators: whose box art to show. A game with no cover in that \
                  region keeps its own. One game can have its own choice, under the card while it's open.",
             );
             ui.end_row();

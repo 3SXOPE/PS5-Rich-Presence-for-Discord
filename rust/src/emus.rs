@@ -225,7 +225,7 @@ const LIST_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const LIST_RETRY: Duration = Duration::from_secs(10 * 60);
 
 impl ListFile {
-    fn new(url: &'static str, file: &'static str, what: &'static str, looks_right: fn(&str) -> bool) -> Self {
+    pub(crate) fn new(url: &'static str, file: &'static str, what: &'static str, looks_right: fn(&str) -> bool) -> Self {
         ListFile { url, file, what, looks_right: Some(looks_right), convert: None, tried: None }
     }
 
@@ -267,7 +267,7 @@ impl ListFile {
     }
 }
 
-fn find_line<T>(path: &std::path::Path, wanted: impl Fn(&str) -> Option<T>) -> Option<T> {
+pub(crate) fn find_line<T>(path: &std::path::Path, wanted: impl Fn(&str) -> Option<T>) -> Option<T> {
     let file = std::fs::File::open(path).ok()?;
     BufReader::new(file).lines().map_while(Result::ok).find_map(|line| wanted(&line))
 }

@@ -53,6 +53,11 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// A console title ID, a PS2, PS3 or PSP game's ID, or a Switch program ID.
+pub fn valid_id(id: &str) -> bool {
+    valid_title_id(id) || crate::regions::is_program_id(id)
+}
+
 pub fn valid_title_id(id: &str) -> bool {
     id.len() == 9 && id[..4].chars().all(|c| c.is_ascii_uppercase()) && id[4..].chars().all(|c| c.is_ascii_digit())
 }
@@ -102,7 +107,7 @@ impl Apps {
     /// Sets (or with "auto", clears) one setting. Err explains a bad value.
     pub fn set(&mut self, title_id: &str, what: &str, value: &str) -> Result<(), String> {
         let title_id = crate::regions::plain_id(title_id);
-        if !valid_title_id(&title_id) {
+        if !valid_id(&title_id) {
             return Err(format!("'{title_id}' isn't a title ID (like PPSA01444)"));
         }
         let value = value.trim();
@@ -126,8 +131,10 @@ impl Apps {
                 if value != "auto" && !crate::regions::CHOICES.iter().any(|(name, _)| *name == value) {
                     return Err(format!("unknown region '{value}': use usa, europe, japan, asia, own or auto"));
                 }
-                if crate::regions::of_id(&title_id).is_none() {
-                    return Err(format!("'{title_id}' isn't a PS2, PS3 or PSP game's ID (like SLUS-20312 or BLUS30057)"));
+                if crate::regions::of_id(&title_id).is_none() && !crate::regions::is_program_id(&title_id) {
+                    return Err(format!(
+                        "'{title_id}' isn't an emulator game's ID (like SLUS-20312, BLUS30057 or 0100F2C0115B6000)"
+                    ));
                 }
                 entry.region = (value != "auto").then(|| value.to_string());
             }
