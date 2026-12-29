@@ -10,10 +10,12 @@
 use crate::http::{self, Fail};
 use crate::ps5::{fetch_raw, Unreachable};
 use crate::ps5sx2::clean_title;
+use regex::Regex;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant, SystemTime};
 
 pub struct Emu {
     /// The payload's command.
@@ -123,16 +125,27 @@ fn parse(data: &str) -> Option<EmuGame> {
     }
 }
 
-/// The game's name: its own, else from what was booted ("Demon's Souls
-/// (USA).iso", or the game's folder), else its ID.
-pub fn game_name(emu: &Emu, game: &EmuGame) -> String {
+/// The game's name: its own, else the one listed for its ID, else from what was
+/// booted ("Demon's Souls (USA).iso", or the game's folder), else its ID.
+pub fn game_name(emu: &Emu, game: &EmuGame, names: &mut GameNames) -> String {
     if let Some(name) = game.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         return name.to_string();
+    }
+    if let Some(name) = game.serial.as_deref().and_then(|id| names.by_id(id)) {
+        return name;
     }
     if let Some(name) = game.path.as_deref().and_then(name_from_path) {
         return name;
     }
     game.serial.clone().unwrap_or_else(|| format!("{} game", emu.system))
+}
+
+/// "BLUS30057", "BLUS-30057 " or "BLUS30057-" in front of a name.
+static ID_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z]{4}[-_]?\d{5}(?:[\s._-]+|$|\b)").unwrap());
+
+/// What's left of "BLUS30057.iso" without its ID.
+fn is_extension(s: &str) -> bool {
+    ["iso", "bin", "pkg", "img"].iter().any(|e| s.eq_ignore_ascii_case(e))
 }
 
 fn name_from_path(path: &str) -> Option<String> {
@@ -152,8 +165,21 @@ fn name_from_path(path: &str) -> Option<String> {
         if looks_like_id || upper.starts_with("DEV_") {
             return None;
         }
-        let name = clean_title(part);
-        return Some(name).filter(|n| !n.is_empty());
+        // "BLUS30057.iso" and "BLUS30057-[Army of Two]": an ID isn't a name.
+        let bare = clean_title(part);
+        let name = match ID_PREFIX.find(&bare).or_else(|| ID_PREFIX.find(part)) {
+            Some(id) => {
+                let from = if ID_PREFIX.is_match(&bare) && bare.len() > id.end() { &bare } else { part };
+                let rest = ID_PREFIX.replace(from, "");
+                let rest = rest.trim();
+                match rest.strip_prefix('[').and_then(|r| r.split(']').next()) {
+                    Some(inside) => inside.trim().to_string(),
+                    None => clean_title(rest),
+                }
+            }
+            None => bare,
+        };
+        return Some(name).filter(|n| n.chars().any(char::is_alphanumeric) && !is_extension(n));
     }
     None
 }
@@ -179,6 +205,95 @@ pub fn search_name(name: &str) -> String {
     name.replace(['™', '®', '©'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// --- Lists kept on disk ------------------------------------------------------------
+
+/// A list from the web that's searched on disk rather than held in memory, and
+/// fetched again after a week.
+#[derive(Default)]
+struct ListFile {
+    url: &'static str,
+    file: &'static str,
+    what: &'static str,
+    looks_right: Option<fn(&str) -> bool>,
+    tried: Option<Instant>,
+}
+
+const LIST_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// After a failed download, how long to wait before trying again.
+const LIST_RETRY: Duration = Duration::from_secs(10 * 60);
+
+impl ListFile {
+    fn new(url: &'static str, file: &'static str, what: &'static str, looks_right: fn(&str) -> bool) -> Self {
+        ListFile { url, file, what, looks_right: Some(looks_right), tried: None }
+    }
+
+    /// The list on disk, downloaded first if it's missing or old. An old copy
+    /// is better than none when the download fails.
+    fn path(&mut self) -> Option<PathBuf> {
+        let path = crate::covers::cache_dir()?.join(self.file);
+        let fresh = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age < LIST_MAX_AGE);
+        if !fresh && self.tried.is_none_or(|t| t.elapsed() >= LIST_RETRY) {
+            self.tried = Some(Instant::now());
+            match http::get_text(self.url, &[], 30.0) {
+                Ok(text) if self.looks_right.is_some_and(|ok| ok(&text)) => {
+                    let _ = std::fs::create_dir_all(path.parent()?);
+                    let tmp = path.with_extension("txt.tmp");
+                    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).is_ok() {
+                        log::info!("{} saved", self.what);
+                    }
+                }
+                Ok(_) => log::warn!("{} isn't what was expected", self.what),
+                Err(e) => log::warn!("couldn't get {}: {e}", self.what),
+            }
+        }
+        path.exists().then_some(path)
+    }
+}
+
+fn find_line<T>(path: &std::path::Path, wanted: impl Fn(&str) -> Option<T>) -> Option<T> {
+    let file = std::fs::File::open(path).ok()?;
+    BufReader::new(file).lines().map_while(Result::ok).find_map(|line| wanted(&line))
+}
+
+// --- Names by game ID --------------------------------------------------------------
+//
+// aldostools' title list, next to the covers: "BLUS30057 Army of TWO™", about
+// 17,000 PS3 and PSP games. For a game whose own name can't be read, such as an
+// encrypted disc image named after its ID.
+
+const NAMES_URL: &str = "https://raw.githubusercontent.com/aldostools/Resources/main/titleid.txt";
+
+pub struct GameNames {
+    list: ListFile,
+}
+
+impl GameNames {
+    pub fn new() -> Self {
+        GameNames { list: ListFile::new(NAMES_URL, "game-names.txt", "the list of PS3 and PSP names", |t| t.contains("BLUS30443 ")) }
+    }
+
+    pub fn by_id(&mut self, id: &str) -> Option<String> {
+        let path = self.list.path()?;
+        find_line(&path, |line| name_of(line, id))
+    }
+}
+
+impl Default for GameNames {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The name in a line of the list, if the line is that game's.
+fn name_of(line: &str, id: &str) -> Option<String> {
+    let name = clean_title(line.strip_prefix(id)?.strip_prefix(' ')?);
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
+}
+
 // --- PSP covers ------------------------------------------------------------------
 //
 // PS5SXP ships a list of which picture on LaunchBox's Games Database belongs to
@@ -190,41 +305,19 @@ pub fn search_name(name: &str) -> String {
 const PSP_LIST_URL: &str = "https://raw.githubusercontent.com/Swordpdf/PS5SXP/main/overlay/assets/psp-covers.txt";
 /// LaunchBox's two image servers, with the same pictures.
 const LAUNCHBOX: [&str; 2] = ["https://images.launchbox-app.com/", "https://gamesdb-images.launchbox.gg/"];
-const PSP_LIST_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Default)]
 pub struct PspCovers {
     found: HashMap<String, Vec<String>>,
-    fetched: bool,
+    list: ListFile,
 }
 
 impl PspCovers {
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn list_file(&mut self) -> Option<PathBuf> {
-        let path = crate::covers::cache_dir()?.join("psp-covers.txt");
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .is_some_and(|age| age < PSP_LIST_MAX_AGE);
-        if !fresh && !self.fetched {
-            self.fetched = true;
-            match http::get_text(PSP_LIST_URL, &[], 30.0) {
-                Ok(text) if text.starts_with('#') || text.contains(" f=") => {
-                    let _ = std::fs::create_dir_all(path.parent()?);
-                    let tmp = path.with_extension("txt.tmp");
-                    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).is_ok() {
-                        log::info!("PS5SXP's PSP cover list saved");
-                    }
-                }
-                Ok(_) => log::warn!("PS5SXP's PSP cover list isn't what was expected"),
-                Err(e) => log::warn!("couldn't get PS5SXP's PSP cover list: {e}"),
-            }
+        PspCovers {
+            found: HashMap::new(),
+            list: ListFile::new(PSP_LIST_URL, "psp-covers.txt", "PS5SXP's PSP cover list", |t| t.contains(" f=")),
         }
-        path.exists().then_some(path)
     }
 
     /// The front cover of a PSP game, by its disc ID: the address on each of
@@ -233,10 +326,9 @@ impl PspCovers {
         if let Some(found) = self.found.get(serial) {
             return found.clone();
         }
-        let found: Vec<String> = self
-            .list_file()
-            .and_then(|path| std::fs::File::open(path).ok())
-            .and_then(|file| BufReader::new(file).lines().map_while(Result::ok).find_map(|line| front_of(&line, serial)))
+        // Without the list (offline) nothing is remembered: ask again next time.
+        let Some(path) = self.list.path() else { return Vec::new() };
+        let found: Vec<String> = find_line(&path, |line| front_of(line, serial))
             .map(|file| LAUNCHBOX.iter().map(|server| format!("{server}{file}")).collect())
             .unwrap_or_default();
         log::debug!("PSP cover for {serial}: {found:?}");
@@ -281,13 +373,31 @@ mod tests {
     }
 
     #[test]
+    fn names_a_game_from_the_list() {
+        assert_eq!(name_of("BLUS30057 Army of TWO™\r", "BLUS30057").as_deref(), Some("Army of TWO™"));
+        assert_eq!(name_of("ULUS10041 Grand Theft Auto Liberty City Stories [PSP]", "ULUS10041").as_deref(), Some("Grand Theft Auto Liberty City Stories"));
+        assert_eq!(name_of("BLUS30057 Army of TWO™", "BLUS30058"), None);
+    }
+
+    #[test]
+    fn an_id_is_not_a_name() {
+        assert_eq!(name_from_path("/data/games/BLUS30057.iso"), None);
+        assert_eq!(name_from_path("/data/games/BLUS30057/PS3_GAME/USRDIR/EBOOT.BIN"), None);
+        assert_eq!(name_from_path("/data/games/BLUS30057-[Army of Two]/PS3_GAME/USRDIR/EBOOT.BIN").as_deref(), Some("Army of Two"));
+        assert_eq!(name_from_path("/data/games/BLUS30057 Army of Two (USA).iso").as_deref(), Some("Army of Two"));
+        assert_eq!(name_from_path("/data/games/Army of Two [BLUS30057].iso").as_deref(), Some("Army of Two"));
+    }
+
+    #[test]
     fn names_a_game_without_param_sfo() {
+        // No list to look in.
+        let mut names = GameNames { list: ListFile { tried: Some(Instant::now()), file: "no-such-list.txt", ..Default::default() } };
         let g = |path: &str| EmuGame { in_game: true, path: Some(path.into()), serial: Some("BLUS30443".into()), ..Default::default() };
-        assert_eq!(game_name(&PS5SX3, &g("/data/games/Demon's Souls (USA).iso")), "Demon's Souls");
-        assert_eq!(game_name(&PS5SX3, &g("/mnt/usb0/PS3/Demon's Souls [BLUS30443]/PS3_GAME/USRDIR/EBOOT.BIN")), "Demon's Souls");
-        assert_eq!(game_name(&PS5SX3, &g("/data/rpcs3/dev_hdd0/game/NPUB30910/USRDIR/EBOOT.BIN")), "BLUS30443");
+        assert_eq!(game_name(&PS5SX3, &g("/data/games/Demon's Souls (USA).iso"), &mut names), "Demon's Souls");
+        assert_eq!(game_name(&PS5SX3, &g("/mnt/usb0/PS3/Demon's Souls [BLUS30443]/PS3_GAME/USRDIR/EBOOT.BIN"), &mut names), "Demon's Souls");
+        assert_eq!(game_name(&PS5SX3, &g("/data/rpcs3/dev_hdd0/game/NPUB30910/USRDIR/EBOOT.BIN"), &mut names), "BLUS30443");
         let named = EmuGame { name: Some("Journey".into()), ..g("/x/NPUB30910/USRDIR/EBOOT.BIN") };
-        assert_eq!(game_name(&PS5SX3, &named), "Journey");
+        assert_eq!(game_name(&PS5SX3, &named, &mut names), "Journey");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::covers::{self, CoverCache, Entry};
 use crate::discord_games::GameList;
 use crate::discord_ipc::{DiscordIpc, APP_ID};
 use crate::eden::{self, fetch_eden, is_eden, EdenState, SwitchCovers};
-use crate::emus::{self, Emu, EmuGame, PspCovers};
+use crate::emus::{self, Emu, EmuGame, GameNames, PspCovers};
 use crate::apps::Apps;
 use crate::homebrew::{catalog_entry, is_homebrew_param};
 use crate::http;
@@ -142,6 +142,7 @@ pub struct PresenceClient {
     /// PS5SX3 / PS5SXP games: (cover, where it came from), by game.
     emu_covers: HashMap<String, (Option<String>, String)>,
     psp_covers: PspCovers,
+    game_names: GameNames,
     emus_warned: bool,
     covers: CoverCache,
     upload_covers: bool,
@@ -193,6 +194,7 @@ impl PresenceClient {
             eden_warned: false,
             emu_covers: HashMap::new(),
             psp_covers: PspCovers::new(),
+            game_names: GameNames::new(),
             emus_warned: false,
             covers: CoverCache::load(),
             upload_covers: o.upload_covers,
@@ -1073,7 +1075,7 @@ impl PresenceClient {
         let fallback = now - if was_same { 0 } else { state.elapsed };
         let since;
         if g.in_game {
-            let name = emus::game_name(emu, g);
+            let name = emus::game_name(emu, g, &mut self.game_names);
             let (cover, source) = self.log_emulator_cover(emu, g, &name);
             // PS3: the emulator's run time at the boot; PSP: the game's age.
             since = match (g.uptime, g.age) {

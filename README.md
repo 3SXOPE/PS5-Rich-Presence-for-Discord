@@ -409,8 +409,10 @@ reading only what was added since the last look.
 **PS5SX3** writes `logs/boot.log` in its data folder (`/data/homebrew/PPSA99303/rpcs3`, or wherever
 you moved it, e.g. a USB drive). A game's start gives its PS3 ID (such as `BLUS30443`), and its
 name comes from the game's own `PARAM.SFO`: next to a game kept as a folder, or in PS5SX3's
-`dev_hdd0` for PSN games and disc games with an update. For a disc image without either, the
-image's file name is used (*Demon's Souls (USA).iso* → *Demon's Souls*). The timer starts when the
+`dev_hdd0` for PSN games and disc games with an update. For a disc image without either,
+the name comes from [aldostools' title list](https://github.com/aldostools/Resources) by the game's
+ID (`BLUS30057` → *Army of TWO*), then from the image's file name (*Demon's Souls (USA).iso* →
+*Demon's Souls*). The timer starts when the
 game booted. Games started from PS5SX3's home-screen tiles (PPSA99331-34, PPSA99341-88) count too.
 
 **PS5SXP** writes `/data/PS5SXP/boot.log`. A game's start gives its disc ID and name
@@ -540,7 +542,8 @@ repository with PS5 Rich Presence and its logo; see [its README](payload-manager
 - [PS5SX3](https://github.com/Swordpdf/PS5SX3) and [PS5SXP](https://github.com/Swordpdf/PS5SXP) by
   Sword, whose logs say which PS3 or PSP game is playing, and PS5SXP's list of covers on the
   [LaunchBox Games Database](https://gamesdb.launchbox-app.com).
-- [Resources](https://github.com/aldostools/Resources) by aldostools, for PS3 covers and PSP icons.
+- [Resources](https://github.com/aldostools/Resources) by aldostools, for PS3 covers, PSP icons and
+  game names by ID.
 - [ProsperoEden](https://github.com/cualquiercosa327/ProsperoEden) by BlackBearReloaded, whose
   log and settings say which game is running.
 - [Rich Presence U database](https://github.com/ninstar/rich-presence-u-db) by NinStar (ODbL),

@@ -4,7 +4,7 @@
 
 ## New
 
-- **PS3 games in PS5SX3.** The game's name comes from its own PARAM.SFO (or, for a disc image, the image's file name), and the timer starts when the game booted. Games started from PS5SX3's home-screen tiles count too.
+- **PS3 games in PS5SX3.** The game's name comes from its own PARAM.SFO (or, for a disc image, from a list of about 17,000 titles by game ID, then the image's file name), and the timer starts when the game booted. Games started from PS5SX3's home-screen tiles count too.
 - **PSP games in PS5SXP.** The game's name and disc ID come from PS5SXP, and the cover is the same one PS5SXP shows on its shelf, from the LaunchBox Games Database.
 - **The emulators' libraries:** *PS5SX3 / Browsing the PS3 library* and *PS5SXP / Browsing the PSP library* while you pick a game.
 
