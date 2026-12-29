@@ -1,7 +1,7 @@
 //! PS5 Rich Presence: shows what your PS5 is playing on your Discord profile.
 //! This is the command-line version.
 
-use presence5::{apps, artwork, client, covers, discord_ipc, logger};
+use presence5::{apps, artwork, client, covers, discord_ipc, logger, regions};
 use presence5::VERSION;
 use client::{Options, PresenceClient, PAYLOAD_PORT, SETUP_ITEMS};
 use std::net::Ipv4Addr;
@@ -21,6 +21,7 @@ struct Args {
     show: String,
     logo_url: Option<String>,
     upload_covers: bool,
+    cover_region: String,
     forget_covers: bool,
     app_changes: Vec<(String, String, String)>,
     show_app_settings: bool,
@@ -31,7 +32,8 @@ fn usage() -> String {
     "usage: ps5-rich-presence-cli [-h] [--version] [--poster-test NAME] [--discord PATH] [--interval INTERVAL] [--no-menu]\n                 \
      [--sgdb-key KEY] [--art {logo,icon,cover}] [--tmdb-key KEY] [--no-firmware] [--show LIST]\n                 \
      [--logo-url URL] [--upload-covers] [--forget-covers]\n                 \
-     [--app-cover TITLEID=SOURCE] [--app-kind TITLEID=KIND] [--app-settings] [--verbose] [ps5_ip]"
+     [--app-cover TITLEID=SOURCE] [--app-kind TITLEID=KIND] [--app-settings]\n                 \
+     [--cover-region REGION] [--game-region GAMEID=REGION] [--verbose] [ps5_ip]"
         .to_string()
 }
 
@@ -62,6 +64,10 @@ Known: {}; anything else is shown as typed\n  \
 of a picture. Saved; auto goes back to the usual order. Example: --app-cover PPSA99059=console\n  \
 --app-kind TITLEID=KIND\n                        game (Playing), app (Browsing), watch (Watching), listen (Listening) or auto. Saved.\n  \
 --app-settings        Show your saved app settings\n  \
+--cover-region REGION\n                        For PS2, PS3 and PSP games in emulators: show the cover of usa, europe, japan or asia\n                        \
+(default: own, the region of the copy you're playing)\n  \
+--game-region GAMEID=REGION\n                        The same for one game, whatever --cover-region says. Saved; auto follows\n                        \
+--cover-region again. Example: --game-region BLUS30057=japan\n  \
 --verbose, -v         Enable verbose logging",
         usage(),
         discord_ipc::default_path(),
@@ -90,6 +96,7 @@ fn parse_args() -> Args {
         show: String::new(),
         logo_url: None,
         upload_covers: false,
+        cover_region: "own".into(),
         forget_covers: false,
         app_changes: Vec::new(),
         show_app_settings: false,
@@ -139,11 +146,27 @@ fn parse_args() -> Args {
             "--logo-url" => args.logo_url = Some(value("--logo-url")),
             "--upload-covers" => args.upload_covers = true,
             "--forget-covers" => args.forget_covers = true,
-            "--app-cover" | "--app-kind" => {
-                let what = if name == "--app-cover" { "cover" } else { "kind" };
+            "--cover-region" => {
+                let v = value("--cover-region").to_lowercase();
+                if !regions::CHOICES.iter().any(|(name, _)| *name == v) {
+                    fail(&format!("argument --cover-region: invalid choice: '{v}' (choose from own, usa, europe, japan, asia)"));
+                }
+                args.cover_region = v;
+            }
+            "--app-cover" | "--app-kind" | "--game-region" => {
+                let what = match name.as_str() {
+                    "--app-cover" => "cover",
+                    "--app-kind" => "kind",
+                    _ => "region",
+                };
                 let v = value(&name);
                 let Some((id, choice)) = v.split_once('=') else {
-                    fail(&format!("argument {name}: use TITLEID=VALUE, e.g. PPSA99059={}", if what == "cover" { "console" } else { "app" }))
+                    let example = match what {
+                        "cover" => "PPSA99059=console",
+                        "kind" => "PPSA99059=app",
+                        _ => "BLUS30057=japan",
+                    };
+                    fail(&format!("argument {name}: use ID=VALUE, e.g. {example}"))
                 };
                 args.app_changes.push((id.to_string(), what.to_string(), choice.to_string()));
             }
@@ -191,6 +214,10 @@ fn main() {
         } else {
             println!("your app settings ({path}):");
             for (id, s) in &apps.settings {
+                if let Some(region) = &s.region {
+                    println!("  {id}  cover region: {region}");
+                    continue;
+                }
                 println!(
                     "  {id}  cover: {:<12} kind: {}",
                     s.cover.as_deref().unwrap_or("auto"),
@@ -230,6 +257,7 @@ fn main() {
             show_firmware: !args.no_firmware,
             setup: args.show.split(',').filter(|x| !x.trim().is_empty()).map(String::from).collect(),
             upload_covers: args.upload_covers,
+            cover_region: args.cover_region.clone(),
         },
     );
     loop {

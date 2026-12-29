@@ -24,6 +24,8 @@ pub struct Settings {
     pub tmdb_key: String,
     pub logo_url: String,
     pub upload_covers: bool,
+    /// The region whose covers emulator games are shown with.
+    pub cover_region: String,
     pub auto_start: bool,
 }
 
@@ -41,6 +43,7 @@ impl Default for Settings {
             tmdb_key: String::new(),
             logo_url: String::new(),
             upload_covers: false,
+            cover_region: "own".into(),
             auto_start: false,
         }
     }
@@ -99,6 +102,7 @@ impl Settings {
             show_firmware: self.show_firmware,
             setup: self.setup.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
             upload_covers: self.upload_covers,
+            cover_region: self.cover_region.clone(),
         }
     }
 }
@@ -123,6 +127,7 @@ fn from_values(v: &HashMap<String, String>) -> Option<Settings> {
         tmdb_key: text("tmdb_key", ""),
         logo_url: text("logo_url", ""),
         upload_covers: false,
+        cover_region: d.cover_region,
         auto_start: flag("auto_start", false),
     })
 }

@@ -252,7 +252,9 @@ fn publish(shared: &Shared, c: &PresenceClient) {
     s.in_menu = c.in_menu;
     s.started_at = c.started_at;
     s.art_warning = c.art_warning.clone();
-    s.app = c.title_id.as_deref().filter(|id| presence5::apps::valid_title_id(id)).map(|id| c.app_settings(id));
+    s.emulator_game = c.emulator_game().map(String::from);
+    let id = s.emulator_game.clone().or_else(|| c.title_id.clone());
+    s.app = id.as_deref().filter(|id| presence5::apps::valid_title_id(id)).map(|id| c.app_settings(id));
 }
 
 /// Answers the window (and a second copy of presence5 asking to show it).

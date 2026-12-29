@@ -13,6 +13,7 @@ use crate::homebrew::{catalog_entry, is_homebrew_param};
 use crate::http;
 use crate::media::{self, app_kind, find_poster, system_app, title_of_disc, Poster, DISC_PLAYER};
 use crate::ps5::{self, fetch_disc, fetch_firmware, fetch_param, fetch_state, DiscInfo, GameState};
+use crate::regions::{self, Region, RegionLists};
 use crate::ps5sx2::{self, is_ps5sx2, EmuState, EmulatorApi};
 use crate::titles::{lookup_ps4_title, store_image_for, title_from_param, TitleInfo};
 use serde_json::Value;
@@ -96,6 +97,8 @@ pub struct Options {
     pub setup: Vec<String>,
     /// Put the console's own icon online when no cover is found anywhere.
     pub upload_covers: bool,
+    /// The region whose covers emulator games are shown with (regions::CHOICES).
+    pub cover_region: String,
 }
 
 pub struct PresenceClient {
@@ -143,6 +146,12 @@ pub struct PresenceClient {
     emu_covers: HashMap<String, (Option<String>, String)>,
     psp_covers: PspCovers,
     game_names: GameNames,
+    cover_region: String,
+    region_lists: RegionLists,
+    /// Covers of other regions: by game ID and region; None: there is none.
+    region_covers: HashMap<(String, Region), Option<String>>,
+    /// The emulator game that's showing, by its ID ("BLUS30057", "SLUS20312").
+    emulator_game: Option<String>,
     emus_warned: bool,
     covers: CoverCache,
     upload_covers: bool,
@@ -195,6 +204,10 @@ impl PresenceClient {
             emu_covers: HashMap::new(),
             psp_covers: PspCovers::new(),
             game_names: GameNames::new(),
+            cover_region: o.cover_region,
+            region_lists: RegionLists::new(),
+            region_covers: HashMap::new(),
+            emulator_game: None,
             emus_warned: false,
             covers: CoverCache::load(),
             upload_covers: o.upload_covers,
@@ -778,6 +791,7 @@ impl PresenceClient {
                 self.title_cache.remove(&title_id);
                 self.eden_covers.retain(|_, c| c.0.as_deref() != Some(url.as_str()));
                 self.emu_covers.retain(|_, c| c.0.as_deref() != Some(url.as_str()));
+                self.region_covers.retain(|_, c| c.as_deref() != Some(url.as_str()));
                 self.previous = Seen::Unset;
             }
             None => log::debug!("couldn't ask Discord about {url}; will ask again"),
@@ -947,10 +961,16 @@ impl PresenceClient {
             Seen::Inside(id, _) | Seen::Title(id) => is_ps5sx2(id),
             _ => false,
         };
-        let since = now() - if was_emulator { 0 } else { state.elapsed };
+        let since = self
+            .same_game_start(emu.serial.as_deref())
+            .unwrap_or_else(|| now() - if was_emulator { 0 } else { state.elapsed });
+        self.emulator_game = None;
         if emu.in_game() {
             let title = emu.title.clone().unwrap_or_default();
-            let cover = self.emu.cover_url(emu.serial.as_deref()).filter(|u| !self.covers.failed(u));
+            let cover = self
+                .region_cover("PS2", None, emu.serial.as_deref())
+                .or_else(|| self.emu.cover_url(emu.serial.as_deref()))
+                .filter(|u| !self.covers.failed(u));
             log::info!("PS2 game: {title} ({})", emu.serial.as_deref().unwrap_or("no serial"));
             self.desired = Some(build_ps2_activity(&title, cover.as_deref(), since, &self.console_image));
             self.title = Some(TitleInfo { name: title, image_url: cover.or(Some(ps5sx2::ICON_URL.into())) });
@@ -1072,11 +1092,16 @@ impl PresenceClient {
             Seen::Inside(id, _) | Seen::Title(id) => emus::which(id).is_some_and(|e| e.command == emu.command),
             _ => false,
         };
-        let fallback = now - if was_same { 0 } else { state.elapsed };
+        let fallback =
+            self.same_game_start(g.serial.as_deref()).unwrap_or(now - if was_same { 0 } else { state.elapsed });
+        self.emulator_game = None;
         let since;
         if g.in_game {
             let name = emus::game_name(emu, g, &mut self.game_names);
-            let (cover, source) = self.log_emulator_cover(emu, g, &name);
+            let (cover, source) = match self.region_cover(emu.system, Some(emu), g.serial.as_deref()) {
+                Some(url) => (Some(url), "the region you picked".to_string()),
+                None => self.log_emulator_cover(emu, g, &name),
+            };
             // PS3: the emulator's run time at the boot; PSP: the game's age.
             since = match (g.uptime, g.age) {
                 (Some(up), _) if up <= state.elapsed + 5 => now - state.elapsed + up,
@@ -1161,6 +1186,78 @@ impl PresenceClient {
         found
     }
 
+    /// The card is being built again for the game that's already showing (you
+    /// changed its cover, or Discord couldn't load it): when that game started.
+    fn same_game_start(&self, serial: Option<&str>) -> Option<i64> {
+        let same = matches!(self.previous, Seen::Unset) && serial.is_some() && self.title_id.as_deref() == serial;
+        self.started_at.filter(|_| same)
+    }
+
+    /// The cover of the region you picked (for this game, else for all of
+    /// them). None: no region picked, it's the game's own, or no cover there.
+    /// `emu` is None for PS2 games.
+    fn region_cover(&mut self, system: &str, emu: Option<&'static Emu>, serial: Option<&str>) -> Option<String> {
+        let id = regions::plain_id(serial?);
+        let own = regions::of_id(&id)?;
+        self.emulator_game = Some(id.clone());
+        let choice = self.apps.region(&id).unwrap_or(&self.cover_region).to_string();
+        let wanted = regions::parse(&choice).filter(|r| *r != own)?;
+        let key = (id.clone(), wanted);
+        if let Some(found) = self.region_covers.get(&key) {
+            return found.clone();
+        }
+        let mut offline = false;
+        let ids = match emu {
+            None => self.region_lists.ps2(&id, wanted),
+            Some(_) => self.game_names.list().map(|list| RegionLists::from_titles(&list, &id, wanted)),
+        };
+        let ids = ids.unwrap_or_else(|| {
+            offline = true;
+            Vec::new()
+        });
+        log::debug!("{id} in {choice}: {ids:?}");
+        let mut found = None;
+        // PSP: box art for any of the IDs before the smaller icons.
+        if system == "PSP" {
+            for other in &ids {
+                let url = self.psp_covers.front_of_region(other).into_iter().find(|u| !self.covers.failed(u));
+                if url.is_some() {
+                    log::info!("{system} cover from {choice}: {other}");
+                    found = url;
+                    break;
+                }
+            }
+        }
+        for other in ids.iter().take(if found.is_some() { 0 } else { 8 }) {
+            let url = match emu {
+                None => self.emu.cover_url(Some(other)),
+                Some(emu) => emus::cover_by_serial(emu, other).unwrap_or_else(|_| {
+                    offline = true;
+                    None
+                }),
+            };
+            if let Some(url) = url.filter(|u| !self.covers.failed(u)) {
+                log::info!("{system} cover from {choice}: {other}");
+                found = Some(url);
+                break;
+            }
+        }
+        if found.is_none() && !offline {
+            log::info!("no cover from {choice} for {id}; showing its own");
+        }
+        if found.is_some() || !offline {
+            self.region_covers.insert(key, found.clone());
+        }
+        found
+    }
+
+    /// The emulator game that's showing, if its cover's region can be picked.
+    pub fn emulator_game(&self) -> Option<&str> {
+        // The card that's up may be something else by now.
+        let shown = self.title_id.as_deref().map(regions::plain_id);
+        self.emulator_game.as_deref().filter(|id| shown.as_deref() == Some(*id))
+    }
+
     fn clear_game(&mut self) {
         self.title_id = None;
         self.title = None;
@@ -1189,12 +1286,12 @@ impl PresenceClient {
         self.apps.get(title_id).cloned().unwrap_or_default()
     }
 
-    /// Changes one app's cover or kind while running: saves it, and builds
+    /// Changes one app's cover or kind, or an emulator game's region, while running: saves it, and builds
     /// the card again on the next check.
     pub fn set_app(&mut self, title_id: &str, what: &str, value: &str) -> Result<(), String> {
         self.apps.set(title_id, what, value)?;
         self.apps.save().map_err(|e| format!("couldn't save your app settings: {e}"))?;
-        let id = title_id.trim().to_uppercase();
+        let id = regions::plain_id(title_id);
         log::info!("{id}: {what} set to {value}");
         self.title_cache.remove(&id);
         self.kinds.remove(&id);

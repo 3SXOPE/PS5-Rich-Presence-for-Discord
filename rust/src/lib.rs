@@ -18,6 +18,7 @@ pub mod logger;
 pub mod media;
 pub mod ps5;
 pub mod ps5sx2;
+pub mod regions;
 pub mod titles;
 #[cfg(test)]
 mod parity;

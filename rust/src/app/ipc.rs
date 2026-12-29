@@ -44,6 +44,9 @@ pub struct Status {
     pub art_warning: Option<String>,
     /// Your saved settings for the app that's open.
     pub app: Option<AppSettings>,
+    /// The PS2, PS3 or PSP game that's showing, by its own ID: then `app` is
+    /// about that game, and only its cover's region can be picked.
+    pub emulator_game: Option<String>,
     /// The last thing that went wrong with a request.
     pub error: Option<String>,
     /// Goes up each time the window should come to the front.

@@ -210,11 +210,13 @@ pub fn search_name(name: &str) -> String {
 /// A list from the web that's searched on disk rather than held in memory, and
 /// fetched again after a week.
 #[derive(Default)]
-struct ListFile {
+pub(crate) struct ListFile {
     url: &'static str,
     file: &'static str,
     what: &'static str,
     looks_right: Option<fn(&str) -> bool>,
+    /// Keeps only what's needed of it.
+    convert: Option<fn(&str) -> String>,
     tried: Option<Instant>,
 }
 
@@ -224,12 +226,22 @@ const LIST_RETRY: Duration = Duration::from_secs(10 * 60);
 
 impl ListFile {
     fn new(url: &'static str, file: &'static str, what: &'static str, looks_right: fn(&str) -> bool) -> Self {
-        ListFile { url, file, what, looks_right: Some(looks_right), tried: None }
+        ListFile { url, file, what, looks_right: Some(looks_right), convert: None, tried: None }
+    }
+
+    pub(crate) fn converted(
+        url: &'static str,
+        file: &'static str,
+        what: &'static str,
+        looks_right: fn(&str) -> bool,
+        convert: fn(&str) -> String,
+    ) -> Self {
+        ListFile { convert: Some(convert), ..Self::new(url, file, what, looks_right) }
     }
 
     /// The list on disk, downloaded first if it's missing or old. An old copy
     /// is better than none when the download fails.
-    fn path(&mut self) -> Option<PathBuf> {
+    pub(crate) fn path(&mut self) -> Option<PathBuf> {
         let path = crate::covers::cache_dir()?.join(self.file);
         let fresh = std::fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -240,6 +252,7 @@ impl ListFile {
             self.tried = Some(Instant::now());
             match http::get_text(self.url, &[], 30.0) {
                 Ok(text) if self.looks_right.is_some_and(|ok| ok(&text)) => {
+                    let text = self.convert.map(|c| c(&text)).unwrap_or(text);
                     let _ = std::fs::create_dir_all(path.parent()?);
                     let tmp = path.with_extension("txt.tmp");
                     if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).is_ok() {
@@ -274,6 +287,11 @@ pub struct GameNames {
 impl GameNames {
     pub fn new() -> Self {
         GameNames { list: ListFile::new(NAMES_URL, "game-names.txt", "the list of PS3 and PSP names", |t| t.contains("BLUS30443 ")) }
+    }
+
+    /// The list's file, for finding a game's other regions (regions.rs).
+    pub fn list(&mut self) -> Option<PathBuf> {
+        self.list.path()
     }
 
     pub fn by_id(&mut self, id: &str) -> Option<String> {
@@ -323,25 +341,36 @@ impl PspCovers {
     /// The front cover of a PSP game, by its disc ID: the address on each of
     /// LaunchBox's servers (empty when the list has none).
     pub fn front(&mut self, serial: &str) -> Vec<String> {
-        if let Some(found) = self.found.get(serial) {
+        self.look_up(serial, false)
+    }
+
+    /// The same, but only a picture from the ID's own region.
+    pub fn front_of_region(&mut self, serial: &str) -> Vec<String> {
+        self.look_up(serial, true)
+    }
+
+    fn look_up(&mut self, serial: &str, own_region: bool) -> Vec<String> {
+        let key = format!("{serial}{}", if own_region { "*" } else { "" });
+        if let Some(found) = self.found.get(&key) {
             return found.clone();
         }
         // Without the list (offline) nothing is remembered: ask again next time.
         let Some(path) = self.list.path() else { return Vec::new() };
-        let found: Vec<String> = find_line(&path, |line| front_of(line, serial))
+        let found: Vec<String> = find_line(&path, |line| front_of(line, serial, own_region))
             .map(|file| LAUNCHBOX.iter().map(|server| format!("{server}{file}")).collect())
             .unwrap_or_default();
         log::debug!("PSP cover for {serial}: {found:?}");
-        self.found.insert(serial.to_string(), found.clone());
+        self.found.insert(key, found.clone());
         found
     }
 }
 
 /// The front picture's file name in a line of the list, if the line is that game's.
-fn front_of(line: &str, serial: &str) -> Option<String> {
+fn front_of(line: &str, serial: &str, own_region: bool) -> Option<String> {
     let rest = line.strip_prefix(serial)?.strip_prefix(' ')?;
     rest.split(' ')
         .find_map(|part| part.strip_prefix("f="))
+        .filter(|f| !own_region || f.ends_with('*'))
         .map(|f| f.trim_end_matches('*').to_string())
         // It becomes part of an address.
         .filter(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
@@ -409,8 +438,9 @@ mod tests {
     #[test]
     fn finds_a_psp_front_cover() {
         let line = "UCAS40018 f=842c6f8a-b905-4d27-97fa-a236a52d9ab8.jpg* b=62d266f8.jpg s=c67fb192.png";
-        assert_eq!(front_of(line, "UCAS40018").as_deref(), Some("842c6f8a-b905-4d27-97fa-a236a52d9ab8.jpg"));
-        assert_eq!(front_of(line, "UCAS4001"), None);
-        assert_eq!(front_of("UCAS40018 f=../evil b=x.jpg", "UCAS40018"), None);
+        assert_eq!(front_of(line, "UCAS40018", true).as_deref(), Some("842c6f8a-b905-4d27-97fa-a236a52d9ab8.jpg"));
+        assert_eq!(front_of(line, "UCAS4001", false), None);
+        assert_eq!(front_of("UCAS40018 f=../evil b=x.jpg", "UCAS40018", false), None);
+        assert_eq!(front_of("UCAS40018 f=a.jpg b=x.jpg*", "UCAS40018", true), None);
     }
 }

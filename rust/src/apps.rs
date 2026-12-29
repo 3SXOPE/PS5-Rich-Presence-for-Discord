@@ -29,6 +29,10 @@ pub struct AppSettings {
     /// "game" (Playing), "app" (Browsing), "watch" (Watching) or "listen" (Listening).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// For a game in an emulator, by the game's own ID: the region whose cover
+    /// is shown (regions::CHOICES). Unset: the choice for all emulator games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
 }
 
 #[derive(Default)]
@@ -82,6 +86,10 @@ impl Apps {
         self.get(title_id).and_then(|s| s.kind.as_deref())
     }
 
+    pub fn region(&self, id: &str) -> Option<&str> {
+        self.get(id).and_then(|s| s.region.as_deref())
+    }
+
     pub fn save(&self) -> Result<(), String> {
         let path = self.path.as_ref().ok_or("no folder for settings")?;
         if let Some(dir) = path.parent() {
@@ -93,12 +101,12 @@ impl Apps {
 
     /// Sets (or with "auto", clears) one setting. Err explains a bad value.
     pub fn set(&mut self, title_id: &str, what: &str, value: &str) -> Result<(), String> {
-        let title_id = title_id.trim().to_uppercase();
+        let title_id = crate::regions::plain_id(title_id);
         if !valid_title_id(&title_id) {
             return Err(format!("'{title_id}' isn't a title ID (like PPSA01444)"));
         }
         let value = value.trim();
-        let entry = self.settings.entry(title_id.clone()).or_default();
+        let mut entry = self.settings.get(&title_id).cloned().unwrap_or_default();
         match what {
             "cover" => {
                 let known = COVER_SOURCES.iter().any(|(name, _)| *name == value);
@@ -114,10 +122,21 @@ impl Apps {
                 }
                 entry.kind = (value != "auto").then(|| value.to_string());
             }
+            "region" => {
+                if value != "auto" && !crate::regions::CHOICES.iter().any(|(name, _)| *name == value) {
+                    return Err(format!("unknown region '{value}': use usa, europe, japan, asia, own or auto"));
+                }
+                if crate::regions::of_id(&title_id).is_none() {
+                    return Err(format!("'{title_id}' isn't a PS2, PS3 or PSP game's ID (like SLUS-20312 or BLUS30057)"));
+                }
+                entry.region = (value != "auto").then(|| value.to_string());
+            }
             _ => unreachable!(),
         }
-        if entry.cover.is_none() && entry.kind.is_none() {
+        if entry == AppSettings::default() {
             self.settings.remove(&title_id);
+        } else {
+            self.settings.insert(title_id, entry);
         }
         Ok(())
     }

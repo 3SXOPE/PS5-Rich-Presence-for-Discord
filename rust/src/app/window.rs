@@ -8,6 +8,7 @@ use crate::{autostart, icon};
 use eframe::egui::{self, Color32, RichText, TextureHandle, TextureOptions, Vec2};
 use presence5::apps::{AppSettings, COVER_SOURCES};
 use presence5::client::SETUP_ITEMS;
+use presence5::regions::CHOICES;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -251,6 +252,24 @@ impl Window {
             ui.add_enabled_ui(!running, |ui| field(ui, &mut self.others, "Others, comma-separated (e.g. BD-JB)", false));
             ui.end_row();
 
+            ui.add_enabled_ui(!running, |ui| ui.label("Cover region"));
+            ui.add_enabled_ui(!running, |ui| {
+                egui::ComboBox::from_id_salt("cover_region")
+                    .selected_text(region_label(&self.settings.cover_region))
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for (name, label) in CHOICES {
+                            ui.selectable_value(&mut self.settings.cover_region, name.to_string(), label);
+                        }
+                    })
+            })
+            .response
+            .on_hover_text(
+                "For PS2, PS3 and PSP games in emulators: whose box art to show. A game with no cover in that \
+                 region keeps its own. One game can have its own choice, under the card while it's open.",
+            );
+            ui.end_row();
+
             ui.add_enabled_ui(!running, |ui| ui.label("App icons"));
             ui.add_enabled_ui(!running, |ui| ui.checkbox(&mut self.settings.upload_covers, "Upload an app's own icon when no cover is online"))
                 .response
@@ -400,8 +419,35 @@ impl Window {
     }
 
     /// Your own cover and kind for the app that's open.
+    /// Which region's cover the emulator game that's open is shown with.
+    fn this_game(&mut self, ui: &mut egui::Ui, id: &str, app: &AppSettings) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("This game").strong());
+            ui.label(RichText::new(id).color(GREY)).on_hover_text("The game's own ID");
+        });
+        egui::Grid::new("this_game").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+            ui.label("Cover region").on_hover_text("If the game has no cover in that region, its own is shown.");
+            let region = app.region.clone().unwrap_or_else(|| "auto".into());
+            let mut choice = region.clone();
+            egui::ComboBox::from_id_salt("game_region").selected_text(region_label(&region)).width(ui.available_width()).show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, "auto".to_string(), region_label("auto"));
+                for (name, label) in CHOICES {
+                    ui.selectable_value(&mut choice, name.to_string(), label);
+                }
+            });
+            if choice != region {
+                self.set_app(id, "region", &choice);
+            }
+            ui.end_row();
+        });
+    }
+
     fn this_app(&mut self, ui: &mut egui::Ui) {
         let s = self.status.clone();
+        if let (Some(id), Some(app)) = (&s.emulator_game, &s.app) {
+            return self.this_game(ui, id, app);
+        }
         let (Some(id), Some(app)) = (s.title_id.clone(), s.app.clone()) else { return };
         if s.in_menu || s.activity.is_none() {
             return;
@@ -479,7 +525,11 @@ impl Window {
         // Show the choice straight away; the next answer confirms it.
         if let Some(app) = self.status.app.as_mut() {
             let v = (value != "auto").then(|| value.to_string());
-            if what == "cover" { app.cover = v } else { app.kind = v }
+            match what {
+                "cover" => app.cover = v,
+                "region" => app.region = v,
+                _ => app.kind = v,
+            }
         }
         self.polled = Instant::now() - POLL;
     }
@@ -575,6 +625,10 @@ fn cover_label(choice: &str) -> &'static str {
         "none" => "None (the PlayStation logo)",
         _ => "A picture's address\u{2026}",
     }
+}
+
+fn region_label(region: &str) -> &'static str {
+    CHOICES.iter().find(|(name, _)| *name == region).map(|(_, label)| *label).unwrap_or("Same as in Settings")
 }
 
 fn kind_label(kind: &str) -> &'static str {

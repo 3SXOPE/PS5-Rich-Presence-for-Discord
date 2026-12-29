@@ -85,6 +85,7 @@ The other settings are optional:
 | Show with it | Tick the exploit, HEN and tools you use (Relapse, etaHEN, onionHEN, kstuff, ShadowMount+), or type others; they're shown next to the firmware. |
 | Console logo | Public web address of the PlayStation logo to show. Leave empty for the project's own (see [The PlayStation logo](#the-playstation-logo)). |
 | Show "Browsing the menu" | When ticked, Discord shows *Playing PlayStation 5 / Browsing the menu* while you are on the home screen. Untick it to show nothing there. |
+| Cover region | For PS2, PS3 and PSP games in emulators: show the USA, Europe, Japan or Asia box art. See [Box art from another region](#box-art-from-another-region). |
 | App icons | Upload an app's own icon when no cover is online. See [Homebrew and app covers](#homebrew-and-app-covers). |
 | Open PS5 Rich Presence when I log in | Opens the app hidden in the tray every time you log in to your PC. See [Starting by itself](#starting-by-itself). |
 | Start sharing as soon as it opens | Presses **Start** for you, with the settings above. |
@@ -152,6 +153,8 @@ ps5-rich-presence-cli.exe <PS5_IP>
 | `--forget-covers` | Forget the remembered covers, so every cover is looked up again. |
 | `--app-cover TITLEID=SOURCE` | Always take this app's cover from one place: `auto`, `console`, `catalog`, `discord`, `steamgriddb`, `store`, `wikipedia`, `none`, or an `https://` address of a picture. Saved. |
 | `--app-kind TITLEID=KIND` | Show this app as `game` (Playing), `app` (Browsing), `watch` (Watching), `listen` (Listening) or `auto`. Saved. |
+| `--cover-region REGION` | For PS2, PS3 and PSP games in emulators: show the cover of `usa`, `europe`, `japan` or `asia` (default: `own`). See [Box art from another region](#box-art-from-another-region). |
+| `--game-region GAMEID=REGION` | The same for one game, e.g. `BLUS30057=japan`; `auto` follows `--cover-region` again. Saved. |
 | `--app-settings` | List your saved app settings. |
 | `--poster-test NAME` | Show how a disc name is read and what each poster source answers, then exit. |
 | `-v`, `--verbose` | Print debug output. Useful when reporting an issue. |
@@ -430,6 +433,27 @@ cover, the emulator's icon is shown.
 This needs the payload from this version. With an older one, the emulator is shown as an app, as
 before.
 
+## Box art from another region
+
+Games in PS5SX2 (PS2), PS5SX3 (PS3) and PS5SXP (PSP) normally show the box art of the copy you're
+playing. You can pick another region's instead: **USA**, **Europe**, **Japan** or **Asia** (with
+Korea).
+
+- **For all of them:** **Cover region** in the app's settings, or `--cover-region japan`.
+- **For one game:** **Cover region** under the card while the game is open, or
+  `--game-region BLUS30057=japan`. This wins over the setting for all games; *The game's own* always
+  keeps that game's box art.
+
+Each region's release has its own ID, and covers are kept by ID. So the game's name is looked up in a
+list of names by ID ([PCSX2's game index](https://github.com/PCSX2/pcsx2) for PS2, aldostools' title
+list for PS3 and PSP), and the cover of the same name's release in that region is shown. The name on
+the card doesn't change.
+
+A game keeps its own cover when it wasn't released in that region, or was under another name (*Resident
+Evil* / *Biohazard* and *Mega Man* / *Rockman* are known). For some PS3 games the collection has the
+same picture for several regions. Switch games aren't included: nearly all the covers there are
+the US ones.
+
 ## Movies and TV
 
 When the PS5's disc player (`NPXS40140`) is open, the client asks the payload about the disc:
@@ -544,6 +568,8 @@ repository with PS5 Rich Presence and its logo; see [its README](payload-manager
   [LaunchBox Games Database](https://gamesdb.launchbox-app.com).
 - [Resources](https://github.com/aldostools/Resources) by aldostools, for PS3 covers, PSP icons and
   game names by ID.
+- [PCSX2](https://github.com/PCSX2/pcsx2), whose game index says which PS2 games are the same in each
+  region.
 - [ProsperoEden](https://github.com/cualquiercosa327/ProsperoEden) by BlackBearReloaded, whose
   log and settings say which game is running.
 - [Rich Presence U database](https://github.com/ninstar/rich-presence-u-db) by NinStar (ODbL),

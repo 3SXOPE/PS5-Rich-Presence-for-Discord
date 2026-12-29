@@ -8,6 +8,11 @@
 - **PSP games in PS5SXP.** The game's name and disc ID come from PS5SXP, and the cover is the same one PS5SXP shows on its shelf, from the LaunchBox Games Database.
 - **The emulators' libraries:** *PS5SX3 / Browsing the PS3 library* and *PS5SXP / Browsing the PSP library* while you pick a game.
 
+- **Box art from another region.** For PS2, PS3 and PSP games in emulators, pick whose cover is shown: USA, Europe, Japan or Asia.
+  - For all games: **Cover region** in the settings (or `--cover-region japan`).
+  - For one game: **Cover region** under the card while it's open (or `--game-region BLUS30057=japan`). This wins over the setting for all games.
+  - A game with no cover in that region keeps its own.
+
 Until now PS5SX3 showed as an app (*PS5SX3 / Browsing on PlayStation 5*) whatever you were playing.
 
 ## How it works
