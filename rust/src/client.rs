@@ -7,6 +7,7 @@ use crate::covers::{self, CoverCache, Entry};
 use crate::discord_games::GameList;
 use crate::discord_ipc::{DiscordIpc, APP_ID};
 use crate::eden::{self, fetch_eden, is_eden, EdenState, SwitchCovers};
+use crate::emus::{self, Emu, EmuGame, PspCovers};
 use crate::apps::Apps;
 use crate::homebrew::{catalog_entry, is_homebrew_param};
 use crate::http;
@@ -138,6 +139,10 @@ pub struct PresenceClient {
     eden_covers: HashMap<String, (Option<String>, String, String)>,
     switch_covers: SwitchCovers,
     eden_warned: bool,
+    /// PS5SX3 / PS5SXP games: (cover, where it came from), by game.
+    emu_covers: HashMap<String, (Option<String>, String)>,
+    psp_covers: PspCovers,
+    emus_warned: bool,
     covers: CoverCache,
     upload_covers: bool,
     upload_warned: bool,
@@ -186,6 +191,9 @@ impl PresenceClient {
             eden_covers: HashMap::new(),
             switch_covers: SwitchCovers::new(),
             eden_warned: false,
+            emu_covers: HashMap::new(),
+            psp_covers: PspCovers::new(),
+            emus_warned: false,
             covers: CoverCache::load(),
             upload_covers: o.upload_covers,
             upload_warned: false,
@@ -314,6 +322,9 @@ impl PresenceClient {
         }
         if is_eden(title_id) {
             return Art::found(eden::ICON_URL, eden::APP_NAME);
+        }
+        if let Some(emu) = emus::which(title_id) {
+            return Art::found(emu.icon_url, emu.app_name);
         }
         if let Some(choice) = self.apps.cover(title_id).map(String::from) {
             return self.chosen_art(title_id, info, param, homebrew, &choice);
@@ -572,7 +583,25 @@ impl PresenceClient {
         };
         let mut emu = None;
         let mut eden_state = None;
+        let mut log_emu: Option<(&'static Emu, EmuGame)> = None;
         if let Some(s) = &state {
+            if let Some(which) = emus::which(&s.title_id) {
+                // PS5SX3 / PS5SXP: the payload reads from their logs which game runs.
+                match emus::fetch(&self.host, self.port, which)? {
+                    Some(g) => {
+                        current = Seen::Inside(s.title_id.clone(), g.key());
+                        log_emu = Some((which, g));
+                    }
+                    None if !self.emus_warned => {
+                        log::warn!(
+                            "the payload can't tell what {} is playing: send this version's presence.elf to the console",
+                            which.app_name
+                        );
+                        self.emus_warned = true;
+                    }
+                    None => {}
+                }
+            }
             if is_ps5sx2(&s.title_id) {
                 // Inside PS5SX2 the PS2 game can change without the title ID changing.
                 emu = self.emu.state();
@@ -602,6 +631,12 @@ impl PresenceClient {
 
         if current != self.previous {
             self.disc_retries = 0;
+            if let (Some(s), Some((which, g))) = (&state, &log_emu) {
+                self.show_log_emulator(s, which, g);
+                self.previous = current;
+                self.synced = false;
+                return Ok(());
+            }
             match (&state, emu, eden_state) {
                 (Some(s), Some(e), _) => self.show_emulator(s, &e),
                 (Some(s), None, Some(e)) => self.show_eden(s, &e),
@@ -740,6 +775,7 @@ impl PresenceClient {
                 // Rebuild the card on the next check, without that picture.
                 self.title_cache.remove(&title_id);
                 self.eden_covers.retain(|_, c| c.0.as_deref() != Some(url.as_str()));
+                self.emu_covers.retain(|_, c| c.0.as_deref() != Some(url.as_str()));
                 self.previous = Seen::Unset;
             }
             None => log::debug!("couldn't ask Discord about {url}; will ask again"),
@@ -1024,6 +1060,84 @@ impl PresenceClient {
         self.title_id = Some(st.program_id.clone().unwrap_or_else(|| state.title_id.clone()));
         self.started_at = Some(since);
         self.in_menu = false;
+    }
+
+    /// A game, or the library, in PS5SX3 (PS3) or PS5SXP (PSP).
+    fn show_log_emulator(&mut self, state: &GameState, emu: &'static Emu, g: &EmuGame) {
+        let now = now();
+        // Was it the same emulator a moment ago? Then a new game starts its clock now.
+        let was_same = match &self.previous {
+            Seen::Inside(id, _) | Seen::Title(id) => emus::which(id).is_some_and(|e| e.command == emu.command),
+            _ => false,
+        };
+        let fallback = now - if was_same { 0 } else { state.elapsed };
+        let since;
+        if g.in_game {
+            let name = emus::game_name(emu, g);
+            let (cover, source) = self.log_emulator_cover(emu, g, &name);
+            // PS3: the emulator's run time at the boot; PSP: the game's age.
+            since = match (g.uptime, g.age) {
+                (Some(up), _) if up <= state.elapsed + 5 => now - state.elapsed + up,
+                (_, Some(age)) if age <= state.elapsed + 5 => now - age,
+                _ => fallback,
+            };
+            log::info!(
+                "{} game: {name} ({}), artwork from {source}",
+                emu.system,
+                g.serial.as_deref().unwrap_or("no ID")
+            );
+            self.desired = Some(build_emulated_activity(
+                &name,
+                cover.as_deref(),
+                since,
+                &self.console_image,
+                emu.app_name,
+                emu.icon_url,
+                Some(emu.game_label),
+            ));
+            self.title = Some(TitleInfo { name, image_url: cover.or(Some(emu.icon_url.into())) });
+            self.title_id = Some(g.serial.clone().unwrap_or_else(|| state.title_id.clone()));
+        } else {
+            since = fallback;
+            log::info!("in {}'s library", emu.app_name);
+            self.desired =
+                Some(build_emulator_menu_activity(since, &self.console_image, emu.app_name, emu.menu_text, emu.icon_url));
+            self.title = Some(TitleInfo { name: emu.app_name.into(), image_url: Some(emu.icon_url.into()) });
+            self.title_id = Some(state.title_id.clone());
+        }
+        self.started_at = Some(since);
+        self.in_menu = false;
+    }
+
+    /// (cover, where it came from) for a PS3 or PSP game: PSP games first from
+    /// PS5SXP's own cover list; then by name, SteamGridDB (with a key) and
+    /// Wikipedia. Not Discord's game list, as for PS2 games: there "Demon's
+    /// Souls" is the PS5 remake. Remembered for the run.
+    fn log_emulator_cover(&mut self, emu: &Emu, g: &EmuGame, name: &str) -> (Option<String>, String) {
+        let key = format!("{}:{}", emu.system, g.key());
+        if let Some(found) = self.emu_covers.get(&key) {
+            return found.clone();
+        }
+        let mut found = (None, "nowhere".to_string());
+        if emu.system == "PSP" {
+            if let Some(serial) = &g.serial {
+                if let Some(url) = self.psp_covers.front(serial).into_iter().find(|u| !self.covers.failed(u)) {
+                    found = (Some(url), "PS5SXP's cover list (LaunchBox)".into());
+                }
+            }
+        }
+        if found.0.is_none() && self.sgdb_key.is_some() {
+            if let Some(url) = self.sgdb(name).filter(|u| !self.covers.failed(u)) {
+                found = (Some(url), format!("SteamGridDB {}", self.art_kind));
+            }
+        }
+        if found.0.is_none() {
+            if let Some(url) = media::wikipedia_game_cover(name).filter(|u| !self.covers.failed(u)) {
+                found = (Some(url), "Wikipedia".into());
+            }
+        }
+        self.emu_covers.insert(key, found.clone());
+        found
     }
 
     fn clear_game(&mut self) {

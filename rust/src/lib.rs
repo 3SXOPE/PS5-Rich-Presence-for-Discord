@@ -11,6 +11,7 @@ pub mod difflib;
 pub mod discord_games;
 pub mod discord_ipc;
 pub mod eden;
+pub mod emus;
 pub mod homebrew;
 pub mod http;
 pub mod logger;

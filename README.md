@@ -1,9 +1,9 @@
 # PS5 Rich Presence for Discord
 
-**Version 1.0.4** · [Release notes](RELEASE_NOTES.md) · formerly *presence5*
+**Version 1.0.5** · [Release notes](RELEASE_NOTES.md) · formerly *presence5*
 
 Discord Rich Presence for jailbroken PS5s: shows the game you're playing, the homebrew app you're
-in, or the PS2 / Switch game in your emulator on your Discord profile. A payload on the console
+in, or the PS2, PS3, PSP or Switch game in your emulator on your Discord profile. A payload on the console
 works with a lightweight app (Linux and Windows) on your PC.
 
 Based on [presence5](https://github.com/AmineWallah/presence5) by AmineWallah, and rewritten in Rust
@@ -242,6 +242,9 @@ to just get the files, or type one, such as `1.0.3`, to publish that release too
 | In a game in ProsperoEden | The game's name, *Playing on PlayStation 5*, *Switch · ProsperoEden*, the game's cover with a small ProsperoEden icon | Playing *game name* |
 | In ProsperoEden's library | **ProsperoEden**, *Browsing the Switch library*, the ProsperoEden icon | Playing ProsperoEden |
 | In PS5SX2's menu | **PS5SX2**, *Browsing the PS2 library*, the PS5SX2 icon | Playing PS5SX2 |
+| In a PS3 game in PS5SX3 | The PS3 game's name, *Playing on PlayStation 5*, *PS3 · PS5SX3*, the game's cover with a small PS5SX3 icon | Playing *game name* |
+| In a PSP game in PS5SXP | The PSP game's name, *Playing on PlayStation 5*, *PSP · PS5SXP*, the game's cover with a small PS5SXP icon | Playing *game name* |
+| In PS5SX3's or PS5SXP's library | **PS5SX3** / **PS5SXP**, *Browsing the PS3 / PSP library*, its icon | Playing PS5SX3 / PS5SXP |
 | Watching a Blu-ray | **Watching** the movie or show, its poster, the season and disc for series, *Blu-ray* or *4K Ultra HD*, and the time since the disc started | Watching *title* |
 | In a streaming app (Netflix, YouTube, Crunchyroll…) | **Watching** the app's name and its icon | Watching *app name* |
 | In a homebrew app (a store, a browser, a file manager…) | The app's name, *Browsing on PlayStation 5*, and the app's icon | Playing *the app* |
@@ -396,6 +399,33 @@ the 2018 game.
 The settings page is on unless you've turned it off with PS5SX2's `nowebui` flag. Without it, the
 client shows the name of the tile you started (or PS5SX2) with PS5SX2's icon.
 
+## PS3 games in PS5SX3, PSP games in PS5SXP
+
+[PS5SX3](https://github.com/Swordpdf/PS5SX3) (PS3) and [PS5SXP](https://github.com/Swordpdf/PS5SXP)
+(PSP) also run every game under their own title ID, and neither has a settings page to ask. So the
+payload reads which game is running from the log each one writes (its `SX3` and `SXP` commands),
+reading only what was added since the last look.
+
+**PS5SX3** writes `logs/boot.log` in its data folder (`/data/homebrew/PPSA99303/rpcs3`, or wherever
+you moved it, e.g. a USB drive). A game's start gives its PS3 ID (such as `BLUS30443`), and its
+name comes from the game's own `PARAM.SFO`: next to a game kept as a folder, or in PS5SX3's
+`dev_hdd0` for PSN games and disc games with an update. For a disc image without either, the
+image's file name is used (*Demon's Souls (USA).iso* → *Demon's Souls*). The timer starts when the
+game booted. Games started from PS5SX3's home-screen tiles (PPSA99331-34, PPSA99341-88) count too.
+
+**PS5SXP** writes `/data/PS5SXP/boot.log`. A game's start gives its disc ID and name
+(`ULUS10041 : God of War: Chains of Olympus`), and its cover is the front cover PS5SXP shows on its
+shelf, from its own list of [LaunchBox Games Database](https://gamesdb.launchbox-app.com) pictures.
+PS5SXP doesn't log when a game ends, so going back to its shelf shows on Discord within about 30
+seconds.
+
+Other covers are looked up by the game's name on SteamGridDB (with a key) and Wikipedia. As with PS2
+games, Discord's game list isn't used, so a PS3 game can't get its PS5 remake's icon. Without a
+cover, the emulator's icon is shown.
+
+This needs the payload from this version. With an older one, the emulator is shown as an app, as
+before.
+
 ## Movies and TV
 
 When the PS5's disc player (`NPXS40140`) is open, the client asks the payload about the disc:
@@ -505,6 +535,9 @@ repository with PS5 Rich Presence and its logo; see [its README](payload-manager
 - [dgdb](https://github.com/teyd/dgdb) by teyd, a daily mirror of Discord's game list.
 - [PS5SX2](https://github.com/Swordpdf/PS5SX2) by Sword, whose settings page says which PS2 game
   is playing.
+- [PS5SX3](https://github.com/Swordpdf/PS5SX3) and [PS5SXP](https://github.com/Swordpdf/PS5SXP) by
+  Sword, whose logs say which PS3 or PSP game is playing, and PS5SXP's list of covers on the
+  [LaunchBox Games Database](https://gamesdb.launchbox-app.com).
 - [ProsperoEden](https://github.com/cualquiercosa327/ProsperoEden) by BlackBearReloaded, whose
   log and settings say which game is running.
 - [Rich Presence U database](https://github.com/ninstar/rich-presence-u-db) by NinStar (ODbL),

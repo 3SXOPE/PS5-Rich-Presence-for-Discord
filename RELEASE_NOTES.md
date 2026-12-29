@@ -1,34 +1,37 @@
-# PS5 Rich Presence v1.0.4
+# PS5 Rich Presence v1.0.5
 
-**presence5 is now PS5 Rich Presence for Discord.** Same app, same features, new name. Since 1.0.3 it's a full rewrite in Rust, and it has grown well apart from the original Python project, so a name of its own makes it clear which is which. The original [presence5](https://github.com/AmineWallah/presence5) by AmineWallah is still credited, and it's where this project started.
+**PS3 and PSP games now show on Discord.** Sword's new emulators, [PS5SX3](https://github.com/Swordpdf/PS5SX3) (PS3) and [PS5SXP](https://github.com/Swordpdf/PS5SXP) (PSP), get the same cards as PS5SX2: the game's name, *Playing on PlayStation 5*, *PS3 · PS5SX3* or *PSP · PS5SXP* under it, and the game's cover with the emulator's icon in the corner. There's a new `ps5-rich-presence.elf` for this, so send the new one to your console.
 
-## What's renamed
+## New
 
-- **The project and its page:** [github.com/3SXOPE/PS5-Rich-Presence-for-Discord](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord). The old `3SXOPE/presence5` addresses forward to it.
-- **The app:** shown as **PS5 Rich Presence** in its window, its tray icon and the startup apps list. On Windows, Task Manager and the file's Properties now show the name and version too.
-- **The files:** `ps5-rich-presence-linux`, `ps5-rich-presence-windows.exe`, `ps5-rich-presence-linux-cli`, `ps5-rich-presence-cli.exe`, and the payload `ps5-rich-presence.elf`.
-- **The payload's notification:** "PS5 Rich Presence 1.0.4: payload sent".
+- **PS3 games in PS5SX3.** The game's name comes from its own PARAM.SFO (or, for a disc image, the image's file name), and the timer starts when the game booted. Games started from PS5SX3's home-screen tiles count too.
+- **PSP games in PS5SXP.** The game's name and disc ID come from PS5SXP, and the cover is the same one PS5SXP shows on its shelf, from the LaunchBox Games Database.
+- **The emulators' libraries:** *PS5SX3 / Browsing the PS3 library* and *PS5SXP / Browsing the PSP library* while you pick a game.
 
-## What stays the same
+Until now PS5SX3 showed as an app (*PS5SX3 / Browsing on PlayStation 5*) whatever you were playing.
 
-- **Everything you've set up.** Settings, your per-app covers, remembered covers and the log stay in the same folders (`presence5`, the earlier name), so nothing is lost and nothing needs setting again.
-- **Your Discord card** looks exactly as before. It shows "PlayStation 5" or the game's name, never the project's name.
-- **How it works:** the same payload commands, the same detection, the same memory use.
+## How it works
 
-## Upgrading from 1.0.3
+Neither emulator has a settings page to ask (as PS5SX2 has), so the payload reads which game is running from the log each one writes, reading only what was added since the last look:
+
+- **PS5SX3:** `logs/boot.log` in its data folder, also when you moved it to a USB drive.
+- **PS5SXP:** `/data/PS5SXP/boot.log`. PS5SXP doesn't log when a game ends, so going back to its shelf shows on Discord within about 30 seconds.
+
+PS3 and PSP covers that aren't in PS5SXP's list are looked up by name on SteamGridDB (with a key) and Wikipedia. As with PS2 games, Discord's game list isn't used, so a PS3 game can't get its PS5 remake's icon.
+
+With an older payload, the emulators still show as apps, as before.
+
+## Upgrading
 
 1. **Quit the running app** (tray icon › **Quit**).
-2. **Send the new `ps5-rich-presence.elf`** to your console. If you load payloads automatically at boot (an autoload folder or config, or a payload manager), update it from `presence.elf` to the new file.
-3. **Open `ps5-rich-presence-linux` / `ps5-rich-presence-windows.exe`.** If "Open PS5 Rich Presence when I log in" is on, the startup entry moves to the new file the first time you open it.
-4. Delete the old `presence5-*` files.
-
-Coming from 1.0.2 or older? The same steps work, and your settings carry over from the old app as well. See the [1.0.3 release](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord/releases/tag/v1.0.3) for everything new since then: the Rust rewrite, about 10 MB of memory in the tray, covers for homebrew, and choosing the cover and card per app.
+2. **Send the new `ps5-rich-presence.elf`** to your console.
+3. **Open the new app.** Your settings carry over.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `ps5-rich-presence.elf` | The payload, for the PS5 |
+| `ps5-rich-presence.elf` | The payload, for the PS5 (new in this version) |
 | `ps5-rich-presence-linux` | The Linux app |
 | `ps5-rich-presence-linux-cli` | The Linux command-line version |
 | `ps5-rich-presence-windows.exe` | The Windows app |
@@ -37,6 +40,8 @@ Coming from 1.0.2 or older? The same steps work, and your settings carry over fr
 
 If Windows shows "Windows protected your PC", click **More info › Run anyway**. It appears because the program isn't signed.
 
+For earlier changes, see the [v1.0.4](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord/releases/tag/v1.0.4) and [v1.0.3](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord/releases/tag/v1.0.3) releases.
+
 ## Credits
 
-Based on [presence5](https://github.com/AmineWallah/presence5) by AmineWallah. Changes by 3SXOPE, built with help from [Claude](https://claude.ai) by Anthropic. The payload's HTTPS uses [BearSSL](https://bearssl.org) (MIT), as [ps5upload](https://github.com/phantomptr/ps5upload) does. The app's window is made with [egui](https://github.com/emilk/egui). The full list is in the [README](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord#credits).
+Based on [presence5](https://github.com/AmineWallah/presence5) by AmineWallah. Changes by 3SXOPE, built with help from [Claude](https://claude.ai) by Anthropic. PS5SX2, PS5SX3 and PS5SXP are by Sword. The full list is in the [README](https://github.com/3SXOPE/PS5-Rich-Presence-for-Discord#credits).

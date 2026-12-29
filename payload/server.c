@@ -16,8 +16,9 @@
 
 #include "disc.h"
 
-#define PRESENCE5_VERSION "1.0.4"
+#define PRESENCE5_VERSION "1.0.5"
 #include "eden.h"
+#include "emus.h"
 #include "upload.h"
 #include <ps5/kernel.h>
 
@@ -298,6 +299,16 @@ int main(void) {
                 } else if (strncmp(cmd, "EDEN", 4) == 0) {
                     static char out[1024];
                     eden_info(out, sizeof(out));
+                    send(client, out, strlen(out), MSG_NOSIGNAL);
+                } else if (strncmp(cmd, "SX3", 3) == 0) {
+                    // What PS5SX3 (PS3) is playing, from its own log.
+                    static char out[2048];
+                    sx3_info(out, sizeof(out));
+                    send(client, out, strlen(out), MSG_NOSIGNAL);
+                } else if (strncmp(cmd, "SXP", 3) == 0) {
+                    // What PS5SXP (PSP) is playing, from its own log.
+                    static char out[1024];
+                    sxp_info(out, sizeof(out));
                     send(client, out, strlen(out), MSG_NOSIGNAL);
                 } else if (strncmp(cmd, "ICONINFO", 8) == 0 || strncmp(cmd, "ICON", 4) == 0) {
                     // The title's icon on the console: "ICON <size> <modified>" and

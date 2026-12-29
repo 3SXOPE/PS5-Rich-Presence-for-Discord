@@ -36,8 +36,8 @@ BEARSSL_SRC := $(sort $(wildcard $(BEARSSL)/src/*/*.c))
 BEARSSL_OBJ := $(patsubst $(BEARSSL)/src/%.c,build/bearssl/%.o,$(BEARSSL_SRC))
 BEARSSL_LIB := build/libbearssl.a
 
-SRCS    := server.c disc.c eden.c upload.c trust_anchors.c
-HEADERS := disc.h eden.h upload.h trust_anchors.h
+SRCS    := server.c disc.c eden.c emus.c upload.c trust_anchors.c
+HEADERS := disc.h eden.h emus.h upload.h trust_anchors.h
 
 $(ELF): $(SRCS) $(HEADERS) $(BEARSSL_LIB)
 	$(CC) $(CFLAGS) -I$(BEARSSL)/inc -o $@ $(SRCS) $(BEARSSL_LIB) -lSceSystemService -lkernel_sys
