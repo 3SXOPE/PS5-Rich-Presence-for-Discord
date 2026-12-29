@@ -1084,7 +1084,11 @@ impl PresenceClient {
                     (cover, source) = (Some(url), "the region you picked".into());
                 }
                 let choice = self.apps.title(&g.program_id).unwrap_or(&self.title_region);
-                if let Some(there) = regions::parse(choice).and_then(|r| g.name(r)).filter(|n| regions::differ(n, &name)) {
+                let mut there = regions::parse(choice).and_then(|r| g.name(r));
+                if regions::parse(choice) == Some(Region::Japan) && !there.as_deref().is_some_and(regions::is_japanese) {
+                    there = self.region_lists.japanese(&g.program_id).ok().flatten().or(there);
+                }
+                if let Some(there) = there.filter(|n| regions::differ(n, &name)) {
                     log::info!("{name} is {there} in {choice}");
                     name = there;
                 }
@@ -1335,19 +1339,25 @@ impl PresenceClient {
             let own = || g.and_then(|g| g.name_en.clone()).filter(|n| wanted != Region::Asia && regions::is_latin(n));
             return (listed.or_else(own), sure);
         }
-        // Japan: in Japanese if possible. The PS3 and PSP list has those games'
-        // names in Latin letters only.
+        // Japan: in Japanese letters if possible, even when the title is in Latin
+        // letters there too ("DEAD ISLAND", read デッドアイランド). The PS3 and PSP
+        // list has only Latin letters.
         let in_game = g.and_then(|g| g.name_ja.clone());
         if let Some(there) = [listed.clone(), in_game].into_iter().flatten().find(|n| regions::is_japanese(n)) {
             return (Some(there), sure);
+        }
+        match self.region_lists.japanese(id) {
+            Ok(Some(there)) => return (Some(there), sure),
+            Ok(None) => {}
+            Err(()) => sure = false,
         }
         let english = Some(name.to_string())
             .filter(|n| regions::is_latin(n))
             .or_else(|| list.as_deref().and_then(|l| regions::listed_title(l, id, Region::Usa)));
         if let Some(english) = english {
             match media::wikipedia_game_name(&emus::search_name(&english), "ja") {
-                Ok(Some(there)) => return (Some(there), sure),
-                Ok(None) => {}
+                Ok(Some(there)) if regions::is_japanese(&there) => return (Some(there), sure),
+                Ok(_) => {}
                 Err(e) => {
                     log::debug!("couldn't look up {english} on Wikipedia: {e}");
                     sure = false;

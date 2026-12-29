@@ -240,6 +240,8 @@ fn ps2_names(yaml: &str) -> String {
 /// Made by tools/make_switch_lists.py from github.com/blawar/titledb.
 const SWITCH_ICONS: &str = "https://raw.githubusercontent.com/3SXOPE/PS5-Rich-Presence-for-Discord/main/lists/switch-icons.txt";
 const SWITCH_NAMES: &str = "https://raw.githubusercontent.com/3SXOPE/PS5-Rich-Presence-for-Discord/main/lists/switch-names.txt";
+/// Made by tools/make_japanese_names.py from the Media Arts Database.
+const JAPANESE_NAMES: &str = "https://raw.githubusercontent.com/3SXOPE/PS5-Rich-Presence-for-Discord/main/lists/japanese-names.txt";
 /// In the lists' first line.
 const NINTENDO_MARK: &str = "blawar/titledb";
 const NINTENDO_CDN: &str = "https://img-eshop.cdn.nintendo.net/i/";
@@ -315,6 +317,7 @@ pub struct RegionLists {
     ps2: ListFile,
     switch_icons: ListFile,
     switch_names: ListFile,
+    japanese: ListFile,
 }
 
 impl RegionLists {
@@ -323,6 +326,7 @@ impl RegionLists {
             ps2: ListFile::converted(PS2_INDEX, "ps2-names.txt", "the list of PS2 names", |t| t.contains("SLUS-20312:"), ps2_names),
             switch_icons: ListFile::new(SWITCH_ICONS, "switch-icons.txt", "the list of Switch icons by region", |t| t.contains(NINTENDO_MARK)),
             switch_names: ListFile::new(SWITCH_NAMES, "switch-names.txt", "the list of Switch names by region", |t| t.contains(NINTENDO_MARK)),
+            japanese: ListFile::new(JAPANESE_NAMES, "japanese-names.txt", "the list of Japanese names", |t| t.contains("mediaarts-db")),
         }
     }
 
@@ -331,6 +335,13 @@ impl RegionLists {
     pub fn ps2(&mut self, id: &str, wanted: Region) -> Option<Vec<String>> {
         let list = self.ps2.path()?;
         Some(siblings(&list, id, wanted).into_iter().map(|i| format!("{}-{}", &i[..4], &i[4..])).collect())
+    }
+
+    /// A game's name in Japanese letters, by any region's ID (or a Switch program
+    /// ID). Err: the list couldn't be had (offline).
+    pub fn japanese(&mut self, id: &str) -> Result<Option<String>, ()> {
+        let list = self.japanese.path().ok_or(())?;
+        Ok(names_of_id(&list, id).into_iter().next())
     }
 
     /// The list of PS2 names by ID. None when it couldn't be had (offline).

@@ -468,11 +468,17 @@ it.
 **Names** are found by the game's ID too, so it doesn't matter which language the console reports:
 
 - PS2: PCSX2's game index, which has Japanese games' names in Japanese and in English.
-- PS3 and PSP: aldostools' title list, which has every name in Latin letters. For Japan, the Japanese
-  name comes from the game itself (many PS3 games have it in PARAM.SFO; needs this version's payload), else
-  from the Japanese Wikipedia, else it's the Japanese release's name in Latin letters.
+- PS3 and PSP: aldostools' title list, which has every name in Latin letters.
 - Switch: [`lists/switch-names.txt`](lists/switch-names.txt), about 7,500 games whose name isn't the same
   everywhere. Asia is Hong Kong's name in Chinese, else Korea's.
+- Japan, when those have no name in Japanese letters: the game itself (some PS3 games have one in
+  PARAM.SFO), then [`lists/japanese-names.txt`](lists/japanese-names.txt), about 11,000 names made by
+  `tools/make_japanese_names.py` from the Japanese government's
+  [Media Arts Database](https://github.com/mediaarts-db/dataset), then the Japanese Wikipedia.
+
+Many western games keep their title in Latin letters in Japan too (*DEAD ISLAND*). With **Japan** they're
+shown with the katakana it's read with (*デッドアイランド*) where that's known. Names that are letters
+in Japan as well, such as *WWE 2K14*, stay as they are.
 
 A game with no known name there keeps its own.
 
@@ -590,7 +596,9 @@ repository with PS5 Rich Presence and its logo; see [its README](payload-manager
   [LaunchBox Games Database](https://gamesdb.launchbox-app.com).
 - [Resources](https://github.com/aldostools/Resources) by aldostools, for PS3 covers, PSP icons and
   game names by ID.
-- [titledb](https://github.com/blawar/titledb) by blawar (MIT), for Switch icons by region.
+- [titledb](https://github.com/blawar/titledb) by blawar (MIT), for Switch icons and names by region.
+- [Media Arts Database dataset](https://github.com/mediaarts-db/dataset)
+  (メディア芸術データベースデータセット, free to reuse), which the Japanese names are edited from.
 - [PCSX2](https://github.com/PCSX2/pcsx2), whose game index says which PS2 games are the same in each
   region.
 - [ProsperoEden](https://github.com/cualquiercosa327/ProsperoEden) by BlackBearReloaded, whose

@@ -862,7 +862,38 @@ pub fn wikipedia_game_name(name: &str, language: &str) -> Result<Option<String>,
         ("lllang", language),
         ("lllimit", "max"),
     ]);
-    http::get_json(&format!("{WIKI_API}?{q}"), &[("User-Agent", http::USER_AGENT)], 8.0).map(|data| linked_name(&data, name))
+    let ask = |url: String| http::get_json(&url, &[("User-Agent", http::USER_AGENT)], 8.0);
+    let Some(title) = linked_name(&ask(format!("{WIKI_API}?{q}"))?, name) else { return Ok(None) };
+    if language != "ja" || crate::regions::is_japanese(&title) {
+        return Ok(Some(wiki_bare(&title)));
+    }
+    // An article titled in Latin letters says how it's read: "『Dead Island』（デッドアイランド）は...".
+    let q = http::urlencode(&[
+        ("action", "query"),
+        ("format", "json"),
+        ("formatversion", "2"),
+        ("prop", "extracts"),
+        ("exintro", "1"),
+        ("explaintext", "1"),
+        ("redirects", "1"),
+        ("titles", &title),
+    ]);
+    let page = ask(format!("https://ja.wikipedia.org/w/api.php?{q}"))?;
+    let intro = page.get("query").and_then(|q| http::arr(q, "pages").first()).and_then(|p| str_of(p, "extract")).unwrap_or("");
+    Ok(Some(reading_in(intro).unwrap_or_else(|| wiki_bare(&title))))
+}
+
+static FIRST_BRACKETS: LazyLock<Regex> = LazyLock::new(|| re(r"^[^（(。]{1,120}[（(]([^）)]+)[）)]"));
+static KATAKANA: LazyLock<Regex> = LazyLock::new(|| re(r"^[ァ-ヺー・＝=：:\s\d０-９]+$"));
+
+/// The katakana in the first brackets of an article's first sentence.
+fn reading_in(intro: &str) -> Option<String> {
+    let inside = FIRST_BRACKETS.captures(intro.trim())?;
+    inside[1]
+        .split(['、', ',', '，', ';', '；', '/'])
+        .map(str::trim)
+        .find(|part| KATAKANA.is_match(part) && crate::regions::is_japanese(part))
+        .map(String::from)
 }
 
 fn linked_name(data: &Value, name: &str) -> Option<String> {
@@ -877,7 +908,7 @@ fn linked_name(data: &Value, name: &str) -> Option<String> {
     pages.sort_by_key(|p| p.0.get("index").and_then(Value::as_i64).unwrap_or(99));
     let (page, _) = best_match(&pages, |p| vec![Some(p.1.as_str())], name, 3)?;
     let there = http::arr(page, "langlinks").first().and_then(|l| str_of(l, "title"))?;
-    Some(wiki_bare(there)).filter(|n| !n.is_empty())
+    Some(there.to_string()).filter(|n| !n.is_empty())
 }
 
 fn wiki_search(search: &str) -> Vec<Value> {
@@ -1073,6 +1104,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_the_katakana_in_an_article() {
+        assert_eq!(reading_in("『Dead Island』（デッドアイランド）は、Techlandが開発した").as_deref(), Some("デッドアイランド"));
+        assert_eq!(reading_in("『Dead Island: Riptide』（デッドアイランド リップタイド、略称: DIR）は").as_deref(), Some("デッドアイランド リップタイド"));
+        assert_eq!(reading_in("『X』（英: The X、ジ・エックス）は").as_deref(), Some("ジ・エックス"));
+        assert_eq!(reading_in("『X』（PlayStation 3用ソフト）は"), None);
+        assert_eq!(reading_in("『X』は、2011年のゲーム。続編（ツー）もある。"), None);
+        assert_eq!(reading_in(""), None);
+    }
+
+    #[test]
     fn reads_a_games_name_in_japanese() {
         let page = |i: i64, title: &str, about: &str, ja: Option<&str>| {
             let links: Vec<Value> = ja.iter().map(|t| serde_json::json!({"lang": "ja", "title": t})).collect();
@@ -1084,7 +1125,7 @@ mod tests {
             page(3, "Resident Evil", "Media franchise", Some("バイオハザード")),
             page(4, "Folklore (video game)", "2007 video game", None),
         ]}});
-        assert_eq!(linked_name(&data, "Resident Evil 5").as_deref(), Some("バイオハザード5"));
+        assert_eq!(linked_name(&data, "Resident Evil 5").as_deref(), Some("バイオハザード5 (ゲーム)"));
         assert_eq!(linked_name(&data, "Folklore"), None);
         assert_eq!(linked_name(&data, "Heavenly Sword"), None);
         assert_eq!(linked_name(&Value::Null, "Resident Evil 5"), None);
