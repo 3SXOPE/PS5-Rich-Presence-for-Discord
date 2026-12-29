@@ -419,7 +419,9 @@ shelf, from its own list of [LaunchBox Games Database](https://gamesdb.launchbox
 PS5SXP doesn't log when a game ends, so going back to its shelf shows on Discord within about 30
 seconds.
 
-Other covers are looked up by the game's name on SteamGridDB (with a key) and Wikipedia. As with PS2
+PS3 covers are found by the game's ID in [aldostools' collection](https://github.com/aldostools/Resources)
+(about 10,000 covers, the ones webMAN MOD uses), which also has icons for PSP games PS5SXP's list
+misses. Anything else is looked up by name on SteamGridDB (with a key) and Wikipedia. As with PS2
 games, Discord's game list isn't used, so a PS3 game can't get its PS5 remake's icon. Without a
 cover, the emulator's icon is shown.
 
@@ -538,6 +540,7 @@ repository with PS5 Rich Presence and its logo; see [its README](payload-manager
 - [PS5SX3](https://github.com/Swordpdf/PS5SX3) and [PS5SXP](https://github.com/Swordpdf/PS5SXP) by
   Sword, whose logs say which PS3 or PSP game is playing, and PS5SXP's list of covers on the
   [LaunchBox Games Database](https://gamesdb.launchbox-app.com).
+- [Resources](https://github.com/aldostools/Resources) by aldostools, for PS3 covers and PSP icons.
 - [ProsperoEden](https://github.com/cualquiercosa327/ProsperoEden) by BlackBearReloaded, whose
   log and settings say which game is running.
 - [Rich Presence U database](https://github.com/ninstar/rich-presence-u-db) by NinStar (ODbL),

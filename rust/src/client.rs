@@ -1110,7 +1110,8 @@ impl PresenceClient {
     }
 
     /// (cover, where it came from) for a PS3 or PSP game: PSP games first from
-    /// PS5SXP's own cover list; then by name, SteamGridDB (with a key) and
+    /// PS5SXP's own cover list; then by the game's ID from aldostools' covers;
+    /// then by name, SteamGridDB (with a key) and
     /// Wikipedia. Not Discord's game list, as for PS2 games: there "Demon's
     /// Souls" is the PS5 remake. Remembered for the run.
     fn log_emulator_cover(&mut self, emu: &Emu, g: &EmuGame, name: &str) -> (Option<String>, String) {
@@ -1126,6 +1127,21 @@ impl PresenceClient {
                 }
             }
         }
+        let mut offline = false;
+        if let (None, Some(serial)) = (&found.0, &g.serial) {
+            match emus::cover_by_serial(emu, serial) {
+                Ok(url) => {
+                    if let Some(url) = url.filter(|u| !self.covers.failed(u)) {
+                        found = (Some(url), "its ID (aldostools' covers)".into());
+                    }
+                }
+                Err(e) => {
+                    log::debug!("couldn't look up the cover of {serial}: {e}");
+                    offline = true;
+                }
+            }
+        }
+        let name = &emus::search_name(name);
         if found.0.is_none() && self.sgdb_key.is_some() {
             if let Some(url) = self.sgdb(name).filter(|u| !self.covers.failed(u)) {
                 found = (Some(url), format!("SteamGridDB {}", self.art_kind));
@@ -1136,7 +1152,10 @@ impl PresenceClient {
                 found = (Some(url), "Wikipedia".into());
             }
         }
-        self.emu_covers.insert(key, found.clone());
+        // Not found because the network was away: look again next time.
+        if found.0.is_some() || !offline {
+            self.emu_covers.insert(key, found.clone());
+        }
         found
     }
 

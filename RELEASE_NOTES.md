@@ -17,7 +17,7 @@ Neither emulator has a settings page to ask (as PS5SX2 has), so the payload read
 - **PS5SX3:** `logs/boot.log` in its data folder, also when you moved it to a USB drive.
 - **PS5SXP:** `/data/PS5SXP/boot.log`. PS5SXP doesn't log when a game ends, so going back to its shelf shows on Discord within about 30 seconds.
 
-PS3 and PSP covers that aren't in PS5SXP's list are looked up by name on SteamGridDB (with a key) and Wikipedia. As with PS2 games, Discord's game list isn't used, so a PS3 game can't get its PS5 remake's icon.
+PS3 covers are found by the game's ID in [aldostools' collection](https://github.com/aldostools/Resources) of about 10,000 covers, which also has icons for PSP games PS5SXP's list misses. Anything else is looked up by name on SteamGridDB (with a key) and Wikipedia. As with PS2 games, Discord's game list isn't used, so a PS3 game can't get its PS5 remake's icon.
 
 With an older payload, the emulators still show as apps, as before.
 

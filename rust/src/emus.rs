@@ -7,7 +7,7 @@
 //! each one writes (its SX3 and SXP commands, payload/emus.c). Should one of
 //! them get a page like PS5SX2's, asking it in `fetch` is all that changes.
 
-use crate::http;
+use crate::http::{self, Fail};
 use crate::ps5::{fetch_raw, Unreachable};
 use crate::ps5sx2::clean_title;
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ pub struct Emu {
     pub menu_text: &'static str,
     /// Under the game's name on the card.
     pub game_label: &'static str,
+    /// Covers by game ID, from aldostools' collection (the one webMAN MOD uses).
+    pub cover_url: &'static str,
 }
 
 pub static PS5SX3: Emu = Emu {
@@ -34,6 +36,7 @@ pub static PS5SX3: Emu = Emu {
     icon_url: "https://raw.githubusercontent.com/Swordpdf/PS5SX3/main/rpcs3/ps5/title/sce_sys/icon0.png",
     menu_text: "Browsing the PS3 library",
     game_label: "PS3 \u{b7} PS5SX3",
+    cover_url: "https://raw.githubusercontent.com/aldostools/Resources/main/COV/{serial}.JPG",
 };
 
 pub static PS5SXP: Emu = Emu {
@@ -43,6 +46,7 @@ pub static PS5SXP: Emu = Emu {
     icon_url: "https://raw.githubusercontent.com/Swordpdf/PS5SXP/main/sce_sys/icon0.png",
     menu_text: "Browsing the PSP library",
     game_label: "PSP \u{b7} PS5SXP",
+    cover_url: "https://raw.githubusercontent.com/aldostools/Resources/main/PSP/{serial}.PNG",
 };
 
 /// The emulator a title ID belongs to: PS5SX3 itself (PPSA99303), its disc
@@ -154,6 +158,27 @@ fn name_from_path(path: &str) -> Option<String> {
     None
 }
 
+/// The game's cover by its ID, e.g. BCUS98232. Ok(None): the collection has
+/// none. Err: couldn't ask (offline), so it's worth asking again later.
+pub fn cover_by_serial(emu: &Emu, serial: &str) -> Result<Option<String>, Fail> {
+    // It becomes part of an address.
+    if serial.is_empty() || !serial.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Ok(None);
+    }
+    let url = emu.cover_url.replace("{serial}", serial);
+    match http::head(&url, 5.0) {
+        Ok(()) => Ok(Some(url)),
+        Err(Fail::Status(404)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A game's name for searching: without the trademark signs a PARAM.SFO has
+/// ("God of War: Ascension™").
+pub fn search_name(name: &str) -> String {
+    name.replace(['™', '®', '©'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 // --- PSP covers ------------------------------------------------------------------
 //
 // PS5SXP ships a list of which picture on LaunchBox's Games Database belongs to
@@ -263,6 +288,12 @@ mod tests {
         assert_eq!(game_name(&PS5SX3, &g("/data/rpcs3/dev_hdd0/game/NPUB30910/USRDIR/EBOOT.BIN")), "BLUS30443");
         let named = EmuGame { name: Some("Journey".into()), ..g("/x/NPUB30910/USRDIR/EBOOT.BIN") };
         assert_eq!(game_name(&PS5SX3, &named), "Journey");
+    }
+
+    #[test]
+    fn searches_without_trademark_signs() {
+        assert_eq!(search_name("God of War: Ascension™"), "God of War: Ascension");
+        assert_eq!(search_name("MotorStorm® Apocalypse ™"), "MotorStorm Apocalypse");
     }
 
     #[test]
